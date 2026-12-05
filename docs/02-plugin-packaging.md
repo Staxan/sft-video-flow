@@ -51,7 +51,7 @@ skills/
 }
 ```
 
-The license field is provisional until the repository owner approves the final license.
+The project uses the MIT license. The repository is public. Secrets must never be committed; configuration belongs in environment variables or a local untracked `.env` file.
 
 ### mcp.json
 
@@ -253,8 +253,6 @@ The fallback is documented for clients that cannot launch plugin-relative execut
 7. Create a signed Git tag.
 8. Publish GitHub release notes with hash and install commands.
 
-## 10. Private repository caveat
+## 10. Public repository policy
 
-A private GitHub repository requires host-side GitHub authentication. Public installation is simpler but must not happen until project-specific instructions and customer data are reviewed for disclosure.
-
-The initial repository should be private. Public release is a separate decision.
+The repository is public under MIT. Never commit tokens, cookies, customer data, production database dumps, or local media. Use environment variables or an untracked local `.env` file. Review bundled project instructions before each public release.

@@ -1306,7 +1306,7 @@ Expected: release exists and clean-install test passes from the tag.
 
 ### Privacy of project rules
 
-- Keep repository private initially.
+- Keep the repository public under MIT; keep secrets in environment variables or an untracked local `.env` file.
 - Review bundled skills before public release.
 - Remove customer identifiers from examples where possible.
 
@@ -1318,5 +1318,4 @@ Implementation starts after the repository owner approves:
 2. state machine;
 3. manual anti-duplicate gate;
 4. default per-channel limit of 10;
-5. private repository visibility;
-6. license choice.
+5. public repository visibility and MIT license.
