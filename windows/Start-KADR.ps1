@@ -7,6 +7,34 @@ $Url = "http://127.0.0.1:$Port"
 $DataHome = Join-Path $env:LOCALAPPDATA "KADR"
 $LogDir = Join-Path $DataHome "logs"
 
+function Ensure-LoopbackProxyBypass {
+    $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings"
+    $current = (Get-ItemProperty -Path $key -Name ProxyOverride -ErrorAction SilentlyContinue).ProxyOverride
+    $items = @()
+    if ($current) { $items += $current -split ";" }
+    if ($items -notcontains "127.0.0.1") {
+        $items += @("127.0.0.1", "localhost", "::1", "<local>")
+        $new = (($items | Where-Object { $_ -and $_.Trim() } | ForEach-Object { $_.Trim() } | Select-Object -Unique) -join ";")
+        Set-ItemProperty -Path $key -Name ProxyOverride -Value $new
+        try {
+            Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class WinInetRefresh {
+  [DllImport("wininet.dll", SetLastError=true)]
+  public static extern bool InternetSetOption(IntPtr hInternet, int dwOption, IntPtr lpBuffer, int dwBufferLength);
+}
+"@
+            [WinInetRefresh]::InternetSetOption([IntPtr]::Zero, 39, [IntPtr]::Zero, 0) | Out-Null
+            [WinInetRefresh]::InternetSetOption([IntPtr]::Zero, 37, [IntPtr]::Zero, 0) | Out-Null
+        } catch {
+            # Новый процесс браузера всё равно прочитает обновлённый список.
+        }
+    }
+}
+
+Ensure-LoopbackProxyBypass
+
 if (-not (Test-Path $Python)) {
     Write-Host "Окружение не найдено. Запускаю подготовку..."
     & (Join-Path $PSScriptRoot "Setup-KADR.bat")
