@@ -63,7 +63,7 @@ windows\Install-KADR.bat
 windows\Start-KADR.bat
 ```
 
-The app opens at `http://localhost:8767`.
+The app opens at `http://127.0.0.1:8767` and on the local network at `http://192.168.1.140:8767`.
 
 See `windows/README.md`.
 
