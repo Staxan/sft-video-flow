@@ -118,7 +118,7 @@ skills/
 ```json
 {
   "name": "sft-video-flow",
-  "displayName": "SFT Video Flow",
+  "displayName": "КАДР (KADR)",
   "version": "0.1.0",
   "description": "Search, triage, duplicate-check, and review SFT video candidates.",
   "author": {

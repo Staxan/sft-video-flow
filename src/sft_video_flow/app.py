@@ -72,7 +72,7 @@ def create_app(config: AppConfig | dict[str, Any] | None = None) -> FastAPI:
     repo = Repository(db)
 
     static_dir = Path(__file__).parent / "web" / "static"
-    app = FastAPI(title="SFT Video Flow", version="0.1.0")
+    app = FastAPI(title="КАДР (KADR)", version="0.1.0")
     app.state.config = cfg
     app.state.db = db
     app.state.repo = repo

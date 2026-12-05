@@ -1,4 +1,4 @@
-# SFT Video Flow implementation plan
+# КАДР (KADR) implementation plan
 
 > Execution rule: implement task by task, run the verification command, and commit after each task. Do not start the next task with a failing test or an undocumented deviation.
 

@@ -1,7 +1,7 @@
 [project]
 name = "sft-video-flow"
 version = "0.1.0"
-description = "Local-first SFT video search, queue, duplicate-check and artifact review workflow."
+description = "КАДР: local-first SFT video search, queue, duplicate-check and artifact review workflow."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -21,6 +21,7 @@ dev = [
 
 [project.scripts]
 sft-video-flow = "sft_video_flow.cli:main"
+kadr = "sft_video_flow.cli:main"
 
 [build-system]
 requires = ["hatchling>=1.25"]

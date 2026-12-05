@@ -281,7 +281,7 @@ function render() {
   const isTasks = state.view === "tasks";
   $("#pipelineView").hidden = isTasks;
   $("#tasksView").hidden = !isTasks;
-  $("#eyebrow").textContent = isTasks ? "Планировщик / очередь" : "SFT / поток ссылок";
+  $("#eyebrow").textContent = isTasks ? "Планировщик / очередь" : "КАДР / поток ссылок";
   $("#pageTitle").textContent = isTasks ? "Задачи" : "Видео-конвейер";
   $("#pageSubtitle").textContent = isTasks
     ? "Запланированные партии поиска и текущий прогресс."

@@ -1,6 +1,6 @@
-# SFT Video Flow
+# КАДР (KADR)
 
-Portable plugin and local web application for assisted search, triage, duplicate checking, artifact review, and handoff of SFT video candidates.
+КАДР - портативный плагин и локальное веб-приложение для поиска, первичного отсева, проверки дублей, анализа артефактов и передачи SFT-видеокандидатов.
 
 > Status: Phase 1 implemented. The local queue, SQLite persistence, five-stage web interface, manual import, settings, light/dark/system themes, and task records are working. Search automation, artifact analysis, MCP packaging, and host installers remain planned.
 
@@ -53,6 +53,19 @@ Override with `SFT_VIDEO_FLOW_HOME`.
   - a CLI;
   - an MCP server;
   - portable Agent Plugins v1 packaging.
+
+## Windows host
+
+Run КАДР natively on Windows, not only inside WSL:
+
+```text
+windows\Install-KADR.bat
+windows\Start-KADR.bat
+```
+
+The app opens at `http://localhost:8767`.
+
+See `windows/README.md`.
 
 ## Install targets
 
