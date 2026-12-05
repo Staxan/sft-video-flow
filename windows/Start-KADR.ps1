@@ -3,9 +3,26 @@
 $Root = Split-Path -Parent $PSScriptRoot
 $Python = Join-Path $Root ".venv\Scripts\python.exe"
 $Port = 8767
-$Url = "http://127.0.0.1:$Port"
+$BindAddress = "0.0.0.0"
+$LocalUrl = "http://127.0.0.1:$Port"
 $DataHome = Join-Path $env:LOCALAPPDATA "KADR"
 $LogDir = Join-Path $DataHome "logs"
+$LanIp = (
+    Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+    Where-Object {
+        $_.IPAddress -notlike "127.*" -and
+        $_.IPAddress -notlike "169.254.*" -and
+        $_.IPAddress -notlike "172.25.*" -and
+        $_.IPAddress -notlike "172.19.*" -and
+        $_.InterfaceAlias -notmatch "WSL|Loopback|neko"
+    } |
+    Select-Object -First 1
+).IPAddress
+if ($LanIp) {
+    $OpenUrl = "http://${LanIp}:$Port"
+} else {
+    $OpenUrl = $LocalUrl
+}
 
 function Ensure-LoopbackProxyBypass {
     $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings"
@@ -33,7 +50,19 @@ public class WinInetRefresh {
     }
 }
 
+function Ensure-FirewallRule {
+    $rule = Get-NetFirewallRule -DisplayName "KADR 8767" -ErrorAction SilentlyContinue
+    if (-not $rule) {
+        try {
+            New-NetFirewallRule -DisplayName "KADR 8767" -Direction Inbound -Protocol TCP -LocalPort $Port -Action Allow -Profile Private | Out-Null
+        } catch {
+            # Без правила Windows может разрешить только localhost.
+        }
+    }
+}
+
 Ensure-LoopbackProxyBypass
+Ensure-FirewallRule
 
 if (-not (Test-Path $Python)) {
     Write-Host "Окружение не найдено. Запускаю подготовку..."
@@ -52,10 +81,10 @@ if (-not $listener) {
     $stdout = Join-Path $LogDir "server.out.log"
     $stderr = Join-Path $LogDir "server.err.log"
 
-    Write-Host "Запускаю КАДР на $Url"
+    Write-Host "Запускаю КАДР на $OpenUrl"
     Start-Process `
         -FilePath $Python `
-        -ArgumentList @("-m", "sft_video_flow", "serve", "--host", "127.0.0.1", "--port", "$Port") `
+        -ArgumentList @("-m", "sft_video_flow", "serve", "--host", "$BindAddress", "--port", "$Port") `
         -WorkingDirectory $Root `
         -WindowStyle Hidden `
         -RedirectStandardOutput $stdout `
@@ -66,7 +95,7 @@ $ready = $false
 for ($i = 0; $i -lt 40; $i++) {
     Start-Sleep -Milliseconds 500
     try {
-        $response = Invoke-WebRequest -UseBasicParsing -Uri "$Url/api/health" -TimeoutSec 2
+        $response = Invoke-WebRequest -UseBasicParsing -Uri "$LocalUrl/api/health" -TimeoutSec 2
         if ($response.StatusCode -eq 200) {
             $ready = $true
             break
@@ -81,5 +110,8 @@ if (-not $ready) {
     throw "КАДР не ответил за 20 секунд. Проверьте лог: $hint"
 }
 
-Write-Host "КАДР готов: $Url"
-Start-Process $Url
+Write-Host "КАДР готов: $OpenUrl"
+if ($LanIp -and $OpenUrl -ne $LocalUrl) {
+    Write-Host "Локально: $LocalUrl"
+}
+Start-Process $OpenUrl
