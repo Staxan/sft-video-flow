@@ -17,6 +17,7 @@ test-results/
 *.db
 *.sqlite
 *.sqlite3
+.data-dev/
 data/
 media/
 frames/

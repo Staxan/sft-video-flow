@@ -2,7 +2,34 @@
 
 Portable plugin and local web application for assisted search, triage, duplicate checking, artifact review, and handoff of SFT video candidates.
 
-> Status: planning. The implementation starts only after the plan in `docs/03-implementation-plan.md` is approved.
+> Status: Phase 1 implemented. The local queue, SQLite persistence, five-stage web interface, manual import, settings, light/dark/system themes, and task records are working. Search automation, artifact analysis, MCP packaging, and host installers remain planned.
+
+## Current app
+
+The working application is in `src/sft_video_flow/`.
+
+Run locally:
+
+```bash
+uv sync --extra dev
+uv run sft-video-flow serve --demo
+```
+
+Open `http://127.0.0.1:8766`.
+
+Without demo data:
+
+```bash
+uv run sft-video-flow serve
+```
+
+Data is stored outside the repository:
+
+- Linux: `~/.local/share/sft-video-flow`
+- macOS: `~/Library/Application Support/sft-video-flow`
+- Windows: `%LOCALAPPDATA%/sft-video-flow`
+
+Override with `SFT_VIDEO_FLOW_HOME`.
 
 ## What it will do
 

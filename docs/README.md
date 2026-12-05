@@ -12,6 +12,8 @@ Start here:
 Reference:
 
 - `prototype/index.html` - approved HTML prototype.
-- `assets/prototype.png` - approved desktop screenshot.
+- `assets/prototype.png` - approved desktop prototype screenshot.
+- `assets/app-light.png` - working application, light theme.
+- `assets/app-dark.png` - working application, dark theme.
 
-Current status: **planning only**. Implementation begins after plan approval.
+Current status: **Phase 1 implemented**. The local SQLite queue, five-stage web interface, manual import, task records, settings, and light/dark/system themes are working. Later phases remain in the implementation plan.

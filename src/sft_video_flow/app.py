@@ -1,0 +1,163 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from .config import AppConfig
+from .db import Database, seed_demo
+from .repository import (
+    CandidateConflict,
+    CandidateNotFound,
+    InvalidStage,
+    Repository,
+)
+from .urls import InvalidVideoURL
+
+
+class CandidateCreate(BaseModel):
+    url: str
+    title: str | None = None
+    category: str = "Без категории"
+    channel_name: str | None = None
+    note: str | None = None
+
+
+class MoveRequest(BaseModel):
+    stage: str
+
+
+class DuplicateRequest(BaseModel):
+    status: str
+
+
+class SettingsUpdate(BaseModel):
+    display_name: str | None = None
+    project_id: str | None = None
+    project_name: str | None = None
+    per_channel_limit: int | str | None = None
+    theme: str | None = None
+    timezone: str | None = None
+    automation_mode: str | None = None
+    language: str | None = None
+
+
+class TaskCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    category: str = "Без категории"
+    queries: list[str] | str
+    languages: list[str] | str = ["ru"]
+    target_count: int = Field(default=10, ge=1, le=100)
+    per_channel_limit: int = Field(default=10, ge=1, le=100)
+    scheduled_at: str | None = None
+    timezone: str = "Europe/Moscow"
+
+
+def create_app(config: AppConfig | dict[str, Any] | None = None) -> FastAPI:
+    if config is None:
+        cfg = AppConfig.load()
+    elif isinstance(config, dict):
+        cfg = AppConfig(**config)
+    else:
+        cfg = config
+    cfg.ensure_dirs()
+    db = Database(cfg.db_path)
+    db.initialize()
+    if cfg.demo:
+        seed_demo(db)
+    repo = Repository(db)
+
+    static_dir = Path(__file__).parent / "web" / "static"
+    app = FastAPI(title="SFT Video Flow", version="0.1.0")
+    app.state.config = cfg
+    app.state.db = db
+    app.state.repo = repo
+    app.mount("/assets", StaticFiles(directory=static_dir), name="assets")
+
+    @app.exception_handler(CandidateConflict)
+    async def conflict_handler(request: Request, exc: CandidateConflict):
+        return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+    @app.exception_handler(CandidateNotFound)
+    async def not_found_handler(request: Request, exc: CandidateNotFound):
+        return JSONResponse(status_code=404, content={"detail": "Кандидат не найден."})
+
+    @app.exception_handler(InvalidStage)
+    async def stage_handler(request: Request, exc: InvalidStage):
+        return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+    @app.exception_handler(InvalidVideoURL)
+    async def url_handler(request: Request, exc: InvalidVideoURL):
+        return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+    @app.get("/", include_in_schema=False)
+    async def index():
+        return FileResponse(static_dir / "index.html")
+
+    @app.get("/api/health")
+    async def health():
+        return {"status": "ok", "version": "0.1.0", "data_dir": str(cfg.data_dir)}
+
+    @app.get("/api/candidates")
+    async def list_candidates(stage: str | None = None, q: str = ""):
+        return {"items": repo.list_candidates(stage=stage, query=q)}
+
+    @app.get("/api/candidates/{candidate_id}")
+    async def get_candidate(candidate_id: str):
+        return repo.get_candidate(candidate_id)
+
+    @app.post("/api/candidates", status_code=201)
+    async def create_candidate(payload: CandidateCreate):
+        return repo.create_candidate(
+            url=payload.url,
+            title=payload.title,
+            category=payload.category,
+            channel_name=payload.channel_name,
+            note=payload.note,
+        )
+
+    @app.post("/api/candidates/{candidate_id}/move")
+    async def move_candidate(candidate_id: str, payload: MoveRequest):
+        return repo.move_candidate(candidate_id, payload.stage)
+
+    @app.post("/api/candidates/{candidate_id}/duplicate")
+    async def set_duplicate(candidate_id: str, payload: DuplicateRequest):
+        return repo.set_duplicate(candidate_id, payload.status)
+
+    @app.delete("/api/candidates/{candidate_id}", status_code=204)
+    async def delete_candidate(candidate_id: str):
+        repo.delete_candidate(candidate_id)
+
+    @app.get("/api/stats")
+    async def stats():
+        return repo.stats()
+
+    @app.get("/api/settings")
+    async def get_settings():
+        return repo.get_settings()
+
+    @app.put("/api/settings")
+    async def update_settings(payload: SettingsUpdate):
+        values = {key: value for key, value in payload.model_dump().items() if value is not None}
+        return repo.update_settings(values)
+
+    @app.get("/api/tasks")
+    async def list_tasks():
+        return {"items": repo.list_tasks()}
+
+    @app.post("/api/tasks", status_code=201)
+    async def create_task(payload: TaskCreate):
+        return repo.create_task(payload.model_dump())
+
+    @app.delete("/api/tasks/{task_id}", status_code=204)
+    async def delete_task(task_id: str):
+        repo.delete_task(task_id)
+
+    return app
+
+
+app = create_app()
