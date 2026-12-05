@@ -20,6 +20,7 @@ if errorlevel 1 goto :error
 if errorlevel 1 goto :error
 
 echo.
+set "SFT_VIDEO_FLOW_HOME=%LOCALAPPDATA%\KADR"
 echo Проверка установки...
 ".venv\Scripts\python.exe" -m sft_video_flow doctor
 if errorlevel 1 goto :error

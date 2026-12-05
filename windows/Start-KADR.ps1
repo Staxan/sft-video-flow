@@ -3,7 +3,7 @@
 $Root = Split-Path -Parent $PSScriptRoot
 $Python = Join-Path $Root ".venv\Scripts\python.exe"
 $Port = 8767
-$Url = "http://localhost:$Port"
+$Url = "http://127.0.0.1:$Port"
 $DataHome = Join-Path $env:LOCALAPPDATA "KADR"
 $LogDir = Join-Path $DataHome "logs"
 
