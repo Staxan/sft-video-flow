@@ -1,0 +1,804 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SFT Video Flow — прототип</title>
+<style>
+  :root {
+    --ink: #11161d;
+    --muted: #6d7783;
+    --faint: #929ba6;
+    --line: #dfe4ea;
+    --line-strong: #cbd2db;
+    --canvas: #eef1f4;
+    --panel: #f7f8fa;
+    --surface: #ffffff;
+    --rail: #10161e;
+    --accent: #315ee7;
+    --accent-soft: #eaf0ff;
+    --green: #15805f;
+    --green-soft: #e8f7f0;
+    --amber: #a86505;
+    --amber-soft: #fff4dd;
+    --red: #b83a3e;
+    --red-soft: #fdecee;
+    --shadow: 0 1px 2px rgba(17,22,29,.05), 0 8px 28px rgba(17,22,29,.05);
+    --r-sm: 8px;
+    --r-md: 12px;
+    --r-lg: 16px;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background: var(--canvas);
+    color: var(--ink);
+    font-family: "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
+    font-size: 14px;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input, select { font: inherit; }
+  button { cursor: pointer; }
+  a { color: inherit; }
+  svg { display: block; }
+
+  .app {
+    height: 100dvh;
+    display: grid;
+    grid-template-columns: 76px minmax(620px, 1fr) 356px;
+    overflow: hidden;
+  }
+
+  /* Left rail */
+  .rail {
+    background: var(--rail);
+    color: #fff;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 18px 0 14px;
+    gap: 10px;
+  }
+  .brand {
+    width: 42px; height: 42px;
+    border: 1px solid rgba(255,255,255,.16);
+    border-radius: 12px;
+    display: grid; place-items: center;
+    font-weight: 800; font-size: 15px; letter-spacing: -.04em;
+    background: #161f2a;
+    margin-bottom: 10px;
+  }
+  .rail-btn {
+    width: 44px; height: 44px;
+    border: 0; border-radius: 11px;
+    color: #8995a5; background: transparent;
+    display: grid; place-items: center;
+    position: relative;
+    transition: .16s background, .16s color;
+  }
+  .rail-btn:hover { color: #fff; background: #1a2430; }
+  .rail-btn.active { color: #fff; background: #223043; }
+  .rail-btn.active::before {
+    content: ""; position: absolute; left: -16px; width: 3px; height: 20px;
+    background: #7ca0ff; border-radius: 0 3px 3px 0;
+  }
+  .rail-spacer { flex: 1; }
+  .rail-btn .tip {
+    position: absolute; left: 52px; top: 50%; transform: translateY(-50%);
+    background: #111820; color: white; font-size: 12px; padding: 6px 9px;
+    border-radius: 6px; opacity: 0; pointer-events: none; white-space: nowrap;
+    transition: .12s opacity; z-index: 10;
+  }
+  .rail-btn:hover .tip { opacity: 1; }
+
+  /* Main */
+  .main {
+    min-width: 0;
+    background: var(--panel);
+    overflow: auto;
+    border-right: 1px solid var(--line);
+  }
+  .main-inner { max-width: 1120px; margin: 0 auto; padding: 30px 34px 56px; }
+
+  .topline {
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 24px;
+  }
+  .eyebrow {
+    font-size: 11px; font-weight: 700; letter-spacing: .11em; text-transform: uppercase;
+    color: var(--muted); margin: 0 0 7px;
+  }
+  h1 { margin: 0; font-size: clamp(27px, 3vw, 36px); line-height: 1.05; letter-spacing: -.04em; }
+  .subtitle { margin: 8px 0 0; color: var(--muted); font-size: 14px; }
+  .head-actions { display: flex; align-items: center; gap: 8px; padding-top: 2px; }
+
+  .date-chip, .demo-chip {
+    display: inline-flex; align-items: center; gap: 7px;
+    border: 1px solid var(--line); background: var(--surface); color: var(--muted);
+    height: 36px; padding: 0 12px; border-radius: 9px; font-size: 12px; white-space: nowrap;
+  }
+  .demo-chip { background: #fffdf5; border-color: #eedaa8; color: #78551b; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
+  .dot.amber { background: #d88a13; }
+
+  .avatar {
+    width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--line);
+    background: #dce5ff; color: #2449ad; display: grid; place-items: center;
+    font-weight: 750; font-size: 12px;
+  }
+
+  .tabs {
+    display: flex; gap: 4px; padding: 5px;
+    background: #e8ecf1; border-radius: 12px; width: 100%;
+    overflow-x: auto; scrollbar-width: none; margin-top: 26px;
+  }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab {
+    flex: 1; border: 1px solid transparent; background: transparent; color: #5f6b78;
+    border-radius: 9px; padding: 12px 10px; font-size: 13.5px; font-weight: 650;
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px; white-space: nowrap;
+    transition: background .15s, border-color .15s, color .15s, box-shadow .15s;
+  }
+  .tab:hover { color: var(--ink); background: rgba(255,255,255,.48); }
+  .tab.active {
+    background: var(--surface); color: var(--ink); border-color: #cfd8e6;
+    box-shadow: 0 2px 7px rgba(17,22,29,.09);
+  }
+  .tab.active .count { background: var(--accent-soft); color: var(--accent); }
+  .tab .count {
+    min-width: 21px; height: 21px; padding: 0 6px; border-radius: 6px;
+    display: grid; place-items: center; background: #d6dce4; color: #5f6a77;
+    font-size: 10px; font-weight: 750;
+  }
+
+  .toolbar {
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    margin: 22px 0 10px;
+  }
+  .search {
+    height: 38px; min-width: 260px; width: min(360px, 50vw);
+    border: 1px solid var(--line); border-radius: 9px; background: var(--surface);
+    display: flex; align-items: center; gap: 9px; padding: 0 11px; color: var(--faint);
+  }
+  .search input { border: 0; outline: 0; background: transparent; width: 100%; color: var(--ink); }
+  .toolbar-note { font-size: 12px; color: var(--faint); }
+
+  .list-head {
+    display: grid; grid-template-columns: minmax(0,1fr) 112px 94px 116px;
+    gap: 16px; padding: 0 14px 8px; color: #737f8c;
+    font-size: 10px; letter-spacing: .09em; text-transform: uppercase; font-weight: 750;
+  }
+  .list { display: flex; flex-direction: column; gap: 7px; }
+
+  .row {
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md);
+    display: grid; grid-template-columns: minmax(0,1fr) 112px 94px 116px;
+    gap: 16px; align-items: center; padding: 12px 14px;
+    transition: border-color .15s, box-shadow .15s, transform .15s;
+  }
+  .row:hover { border-color: var(--line-strong); box-shadow: 0 6px 20px rgba(17,22,29,.06); }
+  .row.selected { border-color: #9bb1f7; box-shadow: 0 0 0 2px #dce5ff; }
+  .row-main { min-width: 0; display: flex; align-items: center; gap: 12px; }
+  .thumb {
+    width: 76px; aspect-ratio: 16/9; border-radius: 7px; flex: none;
+    background: #dfe6ee center/cover no-repeat; position: relative; overflow: hidden;
+  }
+  .thumb::after {
+    content: ""; position: absolute; inset: auto 5px 5px auto;
+    width: 0; height: 0; border-left: 7px solid rgba(255,255,255,.92);
+    border-top: 4.5px solid transparent; border-bottom: 4.5px solid transparent;
+    filter: drop-shadow(0 1px 2px rgba(0,0,0,.25));
+  }
+  .thumb.copyable { cursor: copy; }
+  .thumb.copyable:hover { box-shadow: inset 0 0 0 2px rgba(49,94,231,.65); }
+  .row-title { min-width: 0; }
+  .row-title a, .row-title button.linklike {
+    padding: 0; border: 0; background: transparent; text-align: left; color: var(--ink);
+    font-size: 13.5px; line-height: 1.35; font-weight: 680; text-decoration: none;
+    display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
+  }
+  .row-title a:hover, .row-title button.linklike:hover { color: var(--accent); }
+  .row-meta { margin-top: 5px; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; color: var(--faint); font-size: 11.5px; }
+  .sep { width: 2px; height: 2px; border-radius: 50%; background: #b9c1cb; }
+  .tag {
+    display: inline-flex; align-items: center; min-height: 20px; padding: 0 6px;
+    border-radius: 5px; font-size: 10px; font-weight: 720; letter-spacing: .01em;
+  }
+  .tag.neutral { background: #f0f2f5; color: #68727f; }
+  .tag.blue { background: var(--accent-soft); color: #2e55c8; }
+  .tag.green { background: var(--green-soft); color: var(--green); }
+  .tag.amber { background: var(--amber-soft); color: var(--amber); }
+  .tag.red { background: var(--red-soft); color: var(--red); }
+  .channel { font-size: 12px; color: #4f5a67; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .channel span { display: block; font-size: 10.5px; color: var(--faint); margin-top: 4px; }
+  .res { font-size: 11px; font-weight: 700; color: #526070; }
+  .res small { display: block; font-weight: 500; color: var(--faint); margin-top: 4px; }
+  .row-actions { display: flex; justify-content: flex-end; gap: 5px; }
+
+  .btn {
+    height: 33px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--line-strong);
+    background: var(--surface); color: #394553; font-size: 12px; font-weight: 650;
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    transition: .14s background, .14s border-color, .14s color;
+  }
+  .btn:hover { background: #f2f4f7; border-color: #b8c1cd; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { background: #244bc5; }
+  .btn.icon { width: 33px; padding: 0; }
+  .btn.danger { color: var(--red); border-color: #ecc7ca; background: #fffafa; }
+  .btn.danger:hover { background: var(--red-soft); }
+  .btn:focus-visible, .tab:focus-visible, .rail-btn:focus-visible { outline: 3px solid #9db5ff; outline-offset: 2px; }
+
+  .empty {
+    border: 1px dashed var(--line-strong); border-radius: var(--r-md);
+    background: #fafbfc; padding: 46px 20px; text-align: center; color: var(--muted);
+  }
+  .empty b { display: block; color: var(--ink); margin-bottom: 6px; font-size: 14px; }
+
+  .date-group { margin-top: 22px; }
+  .date-group:first-child { margin-top: 0; }
+  .date-head {
+    display: flex; align-items: center; gap: 10px; margin: 0 2px 9px;
+    font-size: 12px; color: var(--muted); font-weight: 700;
+  }
+  .date-head::after { content: ""; height: 1px; background: var(--line); flex: 1; }
+  .date-head span { font-weight: 500; color: var(--faint); }
+
+  /* Inspector */
+  .inspector {
+    background: var(--surface); overflow: auto; min-width: 0;
+  }
+  .inspector-inner { padding: 26px 24px 40px; }
+  .inspect-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
+  .inspect-top h2 { margin: 0; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .kebab { color: var(--muted); background: none; border: 0; font-size: 20px; line-height: 1; padding: 4px 7px; border-radius: 6px; }
+  .kebab:hover { background: #f1f3f6; }
+  .inspect-thumb { width: 100%; aspect-ratio: 16/9; border-radius: 10px; background: #dfe6ee center/cover no-repeat; border: 1px solid var(--line); }
+  .inspect-title { margin: 15px 0 7px; font-size: 18px; line-height: 1.28; letter-spacing: -.02em; }
+  .inspect-sub { color: var(--muted); font-size: 12px; line-height: 1.55; }
+  .inspect-actions { display: flex; gap: 7px; margin: 16px 0 21px; }
+  .inspect-actions .btn { flex: 1; }
+
+  .section-rule { height: 1px; background: var(--line); margin: 20px 0; }
+  .section-label { display: flex; justify-content: space-between; align-items: center; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); font-weight: 750; margin-bottom: 11px; }
+  .checkline { display: flex; align-items: flex-start; gap: 9px; padding: 7px 0; color: #52606e; font-size: 12.5px; line-height: 1.35; }
+  .checkline .mark { width: 17px; height: 17px; border-radius: 50%; flex: 0 0 auto; display: grid; place-items: center; font-size: 9px; font-weight: 800; }
+  .mark.ok { background: var(--green-soft); color: var(--green); }
+  .mark.warn { background: var(--amber-soft); color: var(--amber); }
+  .mark.wait { background: #eef1f5; color: #7c8794; }
+  .mark.bad { background: var(--red-soft); color: var(--red); }
+
+  .report { background: #fbfcfd; border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; margin: 8px 0 10px; }
+  .report-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 7px; }
+  .report-head b { font-size: 12px; }
+  .timecode { font-family: "Consolas", "SFMono-Regular", monospace; background: #eef1f5; border-radius: 5px; padding: 3px 5px; font-size: 10.5px; color: #485665; }
+  .report p { margin: 0; color: var(--muted); font-size: 11.5px; line-height: 1.5; }
+  .mini-link { color: var(--accent); text-decoration: none; font-size: 11.5px; font-weight: 650; }
+  .mini-link:hover { text-decoration: underline; }
+
+  .note {
+    border-left: 2px solid #c7d4f9; padding: 2px 0 2px 10px; color: #5d6875;
+    font-size: 11.5px; line-height: 1.55;
+  }
+  .tiny-label { font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); font-weight: 750; margin-bottom: 5px; }
+
+  /* Tasks */
+  .task-hero {
+    display: flex; align-items: center; justify-content: space-between; gap: 18px;
+    background: #101820; color: #fff; border-radius: var(--r-lg); padding: 22px 24px;
+    margin: 22px 0 18px; overflow: hidden; position: relative;
+  }
+  .task-hero::after {
+    content: ""; position: absolute; right: 14%; top: -70px; width: 210px; height: 210px;
+    border: 1px solid rgba(255,255,255,.09); border-radius: 50%;
+  }
+  .task-hero h3 { margin: 0 0 6px; font-size: 18px; letter-spacing: -.02em; }
+  .task-hero p { margin: 0; color: #aeb9c7; font-size: 12.5px; line-height: 1.5; max-width: 440px; }
+  .task-hero .btn { background: #fff; border-color: #fff; color: #111820; flex: none; z-index: 1; }
+  .task-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 9px; }
+  .task-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: 15px; }
+  .task-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 13px; }
+  .task-head h4 { margin: 0; font-size: 13.5px; line-height: 1.3; }
+  .task-meta { display: flex; flex-wrap: wrap; gap: 7px 13px; color: var(--muted); font-size: 11.5px; }
+  .task-meta span { display: inline-flex; align-items: center; gap: 5px; }
+  .progress { height: 5px; background: #edf0f4; border-radius: 4px; overflow: hidden; margin-top: 15px; }
+  .progress i { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+  .task-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 7px; color: var(--faint); font-size: 10.5px; }
+  .task-foot button { border: 0; background: none; color: var(--accent); font-weight: 650; padding: 0; }
+
+  /* Modal */
+  .modal { position: fixed; inset: 0; display: none; place-items: center; z-index: 40; }
+  .modal.open { display: grid; }
+  .modal-backdrop { position: absolute; inset: 0; background: rgba(10,15,22,.43); backdrop-filter: blur(2px); }
+  .modal-card {
+    width: min(470px, calc(100vw - 30px)); background: var(--surface); border-radius: 15px;
+    border: 1px solid rgba(255,255,255,.5); box-shadow: 0 22px 80px rgba(0,0,0,.22);
+    position: relative; padding: 22px;
+  }
+  .modal-head { display: flex; justify-content: space-between; gap: 20px; align-items: flex-start; margin-bottom: 18px; }
+  .modal-head h3 { margin: 0 0 5px; font-size: 18px; letter-spacing: -.02em; }
+  .modal-head p { margin: 0; color: var(--muted); font-size: 12px; }
+  .modal-close { border: 0; background: #f1f3f6; color: #5d6875; width: 30px; height: 30px; border-radius: 8px; font-size: 18px; }
+  .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .field { display: flex; flex-direction: column; gap: 6px; }
+  .field.wide { grid-column: 1 / -1; }
+  .field label { font-size: 11px; color: var(--muted); font-weight: 650; }
+  .field input, .field select {
+    height: 37px; border: 1px solid var(--line); border-radius: 8px; background: #fff;
+    padding: 0 9px; outline: 0;
+  }
+  .field input:focus, .field select:focus { border-color: #86a3f2; box-shadow: 0 0 0 3px #e3ebff; }
+  .modal-actions { display: flex; justify-content: flex-end; gap: 7px; margin-top: 20px; }
+
+  /* Toast */
+  .toast {
+    position: fixed; right: 20px; bottom: 20px; transform: translateY(10px);
+    background: #111820; color: #fff; padding: 10px 13px; border-radius: 8px;
+    font-size: 12px; box-shadow: 0 8px 30px rgba(0,0,0,.18); opacity: 0;
+    pointer-events: none; transition: .2s opacity, .2s transform; z-index: 60;
+    display: flex; align-items: center; gap: 8px; max-width: min(380px, calc(100vw - 24px));
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+
+  @media (max-width: 1180px) {
+    .app { grid-template-columns: 68px minmax(0, 1fr); }
+    .inspector { display: none; }
+    .main { border-right: 0; }
+  }
+  @media (max-width: 760px) {
+    .app { display: block; height: auto; min-height: 100dvh; }
+    .rail { height: 58px; flex-direction: row; padding: 8px 12px; position: sticky; top: 0; z-index: 30; }
+    .brand { margin: 0 8px 0 0; width: 36px; height: 36px; }
+    .rail-spacer { display: none; }
+    .rail-btn { width: 38px; height: 38px; }
+    .rail-btn.active::before { left: 50%; top: auto; bottom: -8px; width: 18px; height: 3px; border-radius: 3px 3px 0 0; transform: translateX(-50%); }
+    .main-inner { padding: 22px 16px 40px; }
+    .topline { display: block; }
+    .head-actions { margin-top: 14px; }
+    .tabs { border-radius: 10px; }
+    .tab { flex: 1 0 auto; padding: 11px 10px; }
+    .list-head { display: none; }
+    .row { grid-template-columns: minmax(0,1fr) auto; gap: 9px 10px; padding: 12px; }
+    .row .channel, .row .res { display: none; }
+    .row-actions { grid-column: 2; }
+    .thumb { width: 62px; }
+    .toolbar { display: block; }
+    .search { width: 100%; min-width: 0; margin-bottom: 9px; }
+    .task-grid { grid-template-columns: 1fr; }
+    .task-hero { display: block; }
+    .task-hero .btn { margin-top: 15px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { scroll-behavior: auto !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="rail" aria-label="Основная навигация">
+    <div class="brand" title="SFT Video Flow">S</div>
+    <button class="rail-btn active" data-view="pipeline" aria-label="Пайплайн">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h10M4 18h7"/><circle cx="19" cy="12" r="2" fill="currentColor" stroke="none"/><circle cx="15" cy="18" r="2" fill="currentColor" stroke="none"/></svg>
+      <span class="tip">Пайплайн</span>
+    </button>
+    <button class="rail-btn" data-view="tasks" aria-label="Задачи">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8 12 2.5 2.5L16 9"/></svg>
+      <span class="tip">Задачи</span>
+    </button>
+    <button class="rail-btn" data-view="database" aria-label="База">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="5.5" rx="7.5" ry="3"/><path d="M4.5 5.5v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6M4.5 11.5v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6"/></svg>
+      <span class="tip">База</span>
+    </button>
+    <div class="rail-spacer"></div>
+    <button class="rail-btn" id="openSettings" aria-label="Настройки">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06-1.9 1.9-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V20h-2.7v-.09A1.7 1.7 0 0 0 11.2 18.4a1.7 1.7 0 0 0-1.87.34l-.06.06-1.9-1.9.06-.06A1.7 1.7 0 0 0 7.77 15a1.7 1.7 0 0 0-1.55-1.03H6.1v-2.7h.12A1.7 1.7 0 0 0 7.77 10.2a1.7 1.7 0 0 0-.34-1.87l-.06-.06 1.9-1.9.06.06a1.7 1.7 0 0 0 1.87.34 1.7 1.7 0 0 0 1.03-1.55V5h2.7v.12a1.7 1.7 0 0 0 1.03 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06 1.9 1.9-.06.06a1.7 1.7 0 0 0-.34 1.87 1.7 1.7 0 0 0 1.55 1.03H21v2.7h-.09A1.7 1.7 0 0 0 19.4 15Z"/></svg>
+      <span class="tip">Настройки</span>
+    </button>
+  </aside>
+
+  <main class="main">
+    <div class="main-inner">
+      <div class="topline">
+        <div>
+          <p class="eyebrow" id="eyebrow">SFT / поток ссылок</p>
+          <h1 id="pageTitle">Видео-конвейер</h1>
+          <p class="subtitle" id="pageSubtitle">Поиск, первичный отсев и передача кандидатов на ручную проверку.</p>
+        </div>
+        <div class="head-actions">
+          <span class="demo-chip"><span class="dot amber"></span>Демо-данные</span>
+          <span class="date-chip">04.12.2026</span>
+          <div class="avatar" title="Андрей">А</div>
+        </div>
+      </div>
+
+      <section id="pipelineView">
+        <nav class="tabs" aria-label="Этапы">
+          <button class="tab active" data-tab="new">Новые <span class="count" id="count-new">0</span></button>
+          <button class="tab" data-tab="anti">Анти-дубль <span class="count" id="count-anti">0</span></button>
+          <button class="tab" data-tab="verify">Проверка <span class="count" id="count-verify">0</span></button>
+          <button class="tab" data-tab="done">Готово <span class="count" id="count-done">0</span></button>
+          <button class="tab" data-tab="rejected">Отклонено <span class="count" id="count-rejected">0</span></button>
+        </nav>
+
+        <div class="toolbar">
+          <label class="search" aria-label="Поиск по ссылкам">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+            <input id="searchInput" type="search" placeholder="Найти видео или канал" autocomplete="off">
+          </label>
+          <div class="toolbar-note" id="listNote">6 кандидатов в очереди</div>
+        </div>
+
+        <div class="list-head" id="listHead">
+          <div>Видео</div><div>Канал</div><div>Качество</div><div style="text-align:right">Действие</div>
+        </div>
+        <div id="list"></div>
+      </section>
+
+      <section id="tasksView" hidden>
+        <div class="task-hero">
+          <div>
+            <p class="eyebrow" style="color:#91a4bb">Планировщик</p>
+            <h3>Задачи на поиск и проверку</h3>
+            <p>Ставь задачу на нужное время. После запуска найденные ссылки появятся во вкладке «Новые».</p>
+          </div>
+          <button class="btn" id="newTaskBtn">+ Новая задача</button>
+        </div>
+        <div class="task-grid" id="taskGrid"></div>
+      </section>
+    </div>
+  </main>
+
+  <aside class="inspector" aria-label="Детали выбранного видео">
+    <div class="inspector-inner" id="inspector"></div>
+  </aside>
+</div>
+
+<div class="modal" id="taskModal" role="dialog" aria-modal="true" aria-labelledby="taskModalTitle">
+  <div class="modal-backdrop" data-close-modal></div>
+  <div class="modal-card">
+    <div class="modal-head">
+      <div><h3 id="taskModalTitle">Новая задача</h3><p>Параметры поиска для следующей партии.</p></div>
+      <button class="modal-close" data-close-modal aria-label="Закрыть">×</button>
+    </div>
+    <form id="taskForm">
+      <div class="form-grid">
+        <div class="field wide"><label for="taskName">Название</label><input id="taskName" value="Ночной сбор · рыбы" required></div>
+        <div class="field"><label for="taskCategory">Категория</label><select id="taskCategory"><option>Рыбы</option><option>Насекомые</option><option>Рептилии</option><option>Птицы в полёте</option></select></div>
+        <div class="field"><label for="taskCount">Ссылок</label><input id="taskCount" type="number" min="1" max="100" value="20"></div>
+        <div class="field wide"><label for="taskQueries">Ключевые слова</label><input id="taskQueries" value="underwater fish, coral reef, sea turtle"></div>
+        <div class="field"><label for="taskTime">Время запуска</label><input id="taskTime" type="time" value="04:00"></div>
+        <div class="field"><label for="taskLang">Языки</label><input id="taskLang" value="EN, RU"></div>
+      </div>
+      <div class="modal-actions"><button class="btn" type="button" data-close-modal>Отмена</button><button class="btn primary" type="submit">Создать задачу</button></div>
+    </form>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+const DATA = [
+  {
+    id: "v1", stage: "new", title: "Горная река, камни и зелёный лес", channel: "Nature Source", channelId: "naturesource",
+    url: "https://www.youtube.com/watch?v=A7kBN0rs1SI", thumb: "https://i.ytimg.com/vi/A7kBN0rs1SI/hqdefault.jpg",
+    duration: "1:06", resolution: "4K", category: "Природа", added: "04.12.2026",
+    flags: ["Звук воды", "Без ВМ"], checks: ["Нет наложенного текста", "Звук воды различим", "Разрешение 2160p"],
+    note: "Проверить блочность на воде и камнях в 00:18 и 00:44."
+  },
+  {
+    id: "v2", stage: "new", title: "Морская черепаха крупным планом", channel: "Blue Wild", channelId: "bluewild",
+    url: "https://www.youtube.com/watch?v=CQZAh1zk2fM", thumb: "https://i.ytimg.com/vi/CQZAh1zk2fM/hqdefault.jpg",
+    duration: "2:18", resolution: "4K", category: "Морские животные", added: "04.12.2026",
+    flags: ["Приоритет", "Без титров"], checks: ["Источник звука виден", "Нет титров", "Чистый кадр"],
+    note: "Проверить воду на постеризацию. Звук underwater допустим только в подводной съёмке."
+  },
+  {
+    id: "v3", stage: "new", title: "Коралловый риф: рыбы у рифа", channel: "Reef Stories", channelId: "reefstories",
+    url: "https://www.youtube.com/watch?v=_05mQPHk46Q", thumb: "https://i.ytimg.com/vi/_05mQPHk46Q/hqdefault.jpg",
+    duration: "0:47", resolution: "1080p", category: "Рыбы", added: "04.12.2026",
+    flags: ["1080p", "Нет ВМ"], checks: ["Разрешение 1080p", "Целевой звук", "Без интерфейса"],
+    note: "Проверить тёмные участки и воду. Убедиться, что нет наложенной музыки."
+  },
+  {
+    id: "v4", stage: "new", title: "Речная вода между камнями", channel: "Quiet Terrain", channelId: "quietterrain",
+    url: "https://www.youtube.com/watch?v=xsKMXoW_5fA", thumb: "https://i.ytimg.com/vi/xsKMXoW_5fA/hqdefault.jpg",
+    duration: "3:12", resolution: "4K", category: "Природа", added: "04.12.2026",
+    flags: ["Звук воды", "Без текста"], checks: ["Нет плашек", "Звук живой", "Разрешение 2160p"],
+    note: "Высокий риск блочности на однотонной воде. Смотреть 0.25×."
+  },
+  {
+    id: "v5", stage: "anti", title: "Мелкие рыбы над песчаным дном", channel: "Ocean Frame", channelId: "oceanframe",
+    url: "https://www.youtube.com/watch?v=0We_My7_m7A", thumb: "https://i.ytimg.com/vi/0We_My7_m7A/hqdefault.jpg",
+    duration: "1:34", resolution: "4K", category: "Рыбы", added: "04.12.2026", dupe: "unchecked",
+    flags: ["Новое", "4K"], checks: ["Ссылка очищена", "Канал не повторяется"], note: "Скопировать ссылку и проверить в анти-дубле."
+  },
+  {
+    id: "v6", stage: "anti", title: "Камни в прозрачной воде", channel: "Natural Detail", channelId: "naturaldetail",
+    url: "https://www.youtube.com/watch?v=WnkV1Ly1HeM", thumb: "https://i.ytimg.com/vi/WnkV1Ly1HeM/hqdefault.jpg",
+    duration: "2:05", resolution: "4K", category: "Природа", added: "04.12.2026", dupe: "unchecked",
+    flags: ["Новое", "Звук воды"], checks: ["Ссылка очищена", "Титров нет"], note: "Проверить на дубль. Если новое, отправить на полную проверку."
+  },
+  {
+    id: "v7", stage: "verify", title: "Лесной ручей и пороги", channel: "Wild Current", channelId: "wildcurrent",
+    url: "https://www.youtube.com/watch?v=-ge-3EO7hZ8", thumb: "https://i.ytimg.com/vi/-ge-3EO7hZ8/hqdefault.jpg",
+    duration: "4:21", resolution: "4K", category: "Природа", added: "04.12.2026", dupe: "new",
+    flags: ["Анти-дубль: новое", "Нужна проверка"], checks: ["Вода", "Камни", "Звук"],
+    report: [
+      {time:"01:12", text:"Возможная блочность на тёмной воде у правого края."},
+      {time:"02:36", text:"Кратковременная потеря деталей на камнях."}
+    ],
+    note: "Проверить указанные участки. Если блоки не подтверждаются, перевести в «Готово»."
+  },
+  {
+    id: "v8", stage: "verify", title: "Течение реки, крупный план", channel: "Field Notes", channelId: "fieldnotes",
+    url: "https://www.youtube.com/watch?v=A7kBN0rs1SI", thumb: "https://i.ytimg.com/vi/A7kBN0rs1SI/hqdefault.jpg",
+    duration: "0:58", resolution: "4K", category: "Природа", added: "04.12.2026", dupe: "new",
+    flags: ["Анти-дубль: новое", "Чистый звук"], checks: ["Вода", "Камни", "Звук воды"],
+    report: [{time:"00:41", text:"Кратковременное размытие воды, требует ручной проверки."}],
+    note: "Размытие может быть естественным движением воды. Проверить на 0.25×."
+  },
+  {
+    id: "v9", stage: "done", title: "Морская черепаха в голубой воде", channel: "Blue Wild", channelId: "bluewild",
+    url: "https://www.youtube.com/watch?v=iufp922grtQ", thumb: "https://i.ytimg.com/vi/iufp922grtQ/hqdefault.jpg",
+    duration: "1:12", resolution: "4K", category: "Морские животные", added: "04.12.2026", date: "04.12.2026",
+    flags: ["Проверено", "Без артефактов"], checks: ["Нет ВМ", "Звук соответствует", "Артефакты не выявлены"], note: "Проверено вручную."
+  },
+  {
+    id: "v10", stage: "done", title: "Коралловый риф, естественный звук", channel: "Reef Stories", channelId: "reefstories",
+    url: "https://www.youtube.com/watch?v=_05mQPHk46Q", thumb: "https://i.ytimg.com/vi/_05mQPHk46Q/hqdefault.jpg",
+    duration: "0:52", resolution: "1080p", category: "Рыбы", added: "03.12.2026", date: "03.12.2026",
+    flags: ["Проверено"], checks: ["Нет ВМ", "Звук соответствует", "Артефакты не выявлены"], note: "Проверено вручную."
+  },
+  {
+    id: "v11", stage: "done", title: "Горный поток после дождя", channel: "Quiet Terrain", channelId: "quietterrain",
+    url: "https://www.youtube.com/watch?v=WnkV1Ly1HeM", thumb: "https://i.ytimg.com/vi/WnkV1Ly1HeM/hqdefault.jpg",
+    duration: "2:26", resolution: "4K", category: "Природа", added: "03.12.2026", date: "03.12.2026",
+    flags: ["Проверено"], checks: ["Нет ВМ", "Звук соответствует", "Артефакты не выявлены"], note: "Проверено вручную."
+  },
+  {
+    id: "v12", stage: "rejected", title: "Горная река с наложенной музыкой", channel: "Video Mix", channelId: "videomix",
+    url: "https://www.youtube.com/watch?v=xsKMXoW_5fA", thumb: "https://i.ytimg.com/vi/xsKMXoW_5fA/hqdefault.jpg",
+    duration: "1:18", resolution: "4K", category: "Природа", added: "03.12.2026",
+    flags: ["Отклонено", "Музыка"], checks: ["Наложенная музыка"], note: "Музыка перекрывает целевой звук воды."
+  }
+];
+
+const TASKS = [
+  { id:"t1", title:"Ночной сбор · рыбы", category:"Рыбы", queries:"underwater fish, coral reef", count:20, progress:0, status:"Запланирована", when:"05.12.2026, 04:00", tone:"blue" },
+  { id:"t2", title:"Проверка партии · рептилии", category:"Рептилии", queries:"lizard, snake in nature", count:15, progress:8, status:"Ждёт проверки", when:"04.12.2026, 12:30", tone:"amber" },
+  { id:"t3", title:"Насекомые · макросъёмка", category:"Насекомые", queries:"dragonfly, bee on flower", count:25, progress:25, status:"Завершена", when:"03.12.2026, 21:00", tone:"green" }
+];
+
+const $ = (s, root=document) => root.querySelector(s);
+const $$ = (s, root=document) => [...root.querySelectorAll(s)];
+const stageNames = { new:"Новые", anti:"Анти-дубль", verify:"Проверка", done:"Готово", rejected:"Отклонено" };
+let state = { tab: "new", search: "", selected: "v1", view: "pipeline" };
+
+function esc(str) {
+  return String(str ?? "").replace(/[&<>"']/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]));
+}
+function icon(name, size=15) {
+  const paths = {
+    external: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5"/>',
+    next: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+    copy: '<rect x="8" y="8" width="11" height="11" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+    check: '<path d="m5 12 4.2 4.2L19 6.5"/>',
+    alert: '<path d="M12 3 2.8 19h18.4L12 3Z"/><path d="M12 9v4M12 16.5v.1"/>',
+    clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.2 2"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    close: '<path d="m6 6 12 12M18 6 6 18"/>'
+  };
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${paths[name]||""}</svg>`;
+}
+function shortId(id) { return id.replace('v',''); }
+function byStage(stage) { return DATA.filter(d => d.stage === stage); }
+function counts() {
+  return Object.fromEntries(Object.keys(stageNames).map(k => [k, byStage(k).length]));
+}
+function updateCounts() {
+  const c = counts();
+  Object.entries(c).forEach(([k,v]) => { const el = $(`#count-${k}`); if (el) el.textContent = v; });
+  const n = c[state.tab] || 0;
+  const noun = state.tab === "done"
+    ? (n % 10 === 1 && n % 100 !== 11 ? "готовый ролик" : (n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14) ? "готовых ролика" : "готовых роликов"))
+    : (n % 10 === 1 && n % 100 !== 11 ? "кандидат" : (n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14) ? "кандидата" : "кандидатов"));
+  $('#listNote').textContent = `${n} ${noun}`;
+}
+function filteredForTab() {
+  const q = state.search.trim().toLowerCase();
+  let items = byStage(state.tab);
+  if (q) items = items.filter(x => `${x.title} ${x.channel} ${x.category}`.toLowerCase().includes(q));
+  if (state.tab === "done") {
+    items.sort((a,b) => (b.date || "").localeCompare(a.date || "", "ru") || a.title.localeCompare(b.title, "ru"));
+  } else {
+    items.sort((a,b) => a.id.localeCompare(b.id, undefined, {numeric:true}));
+  }
+  return items;
+}
+function tagClass(flag) {
+  if (/Отклон|Музыка|ВМ|Дубль/.test(flag)) return "red";
+  if (/Приоритет|Проверено|новое/i.test(flag)) return "green";
+  if (/1080|Звук|Вода|Титры|Без текста|Без титров/.test(flag)) return "neutral";
+  return "blue";
+}
+function rowHTML(item) {
+  const actions = {
+    new: `<a class="btn" href="${esc(item.url)}" target="_blank" rel="noopener" title="Открыть на YouTube">${icon('external')}</a><button class="btn primary" data-next="${item.id}">Дальше</button>`,
+    anti: `<button class="btn" data-copy="${item.id}" title="Копировать ссылку">${icon('copy')}</button><button class="btn danger" data-dupe="${item.id}">Дубль</button><button class="btn primary" data-next="${item.id}">Дальше</button>`,
+    verify: `<a class="btn" href="${esc(item.url)}" target="_blank" rel="noopener" title="Открыть на YouTube">${icon('external')}</a><button class="btn danger" data-reject="${item.id}">Артефакт</button><button class="btn primary" data-next="${item.id}">Готово</button>`,
+    done: `<button class="btn" data-copy="${item.id}" title="Копировать ссылку">${icon('copy')}</button><a class="btn" href="${esc(item.url)}" target="_blank" rel="noopener" title="Открыть на YouTube">${icon('external')}</a>`,
+    rejected: `<a class="btn" href="${esc(item.url)}" target="_blank" rel="noopener" title="Открыть на YouTube">${icon('external')}</a><button class="btn" data-restore="${item.id}">Вернуть</button>`
+  };
+  return `<article class="row ${state.selected===item.id?'selected':''}" data-id="${item.id}">
+    <div class="row-main">
+      <div class="thumb ${state.tab==='anti'?'copyable':''}" style="background-image:url('${esc(item.thumb)}')" ${state.tab==='anti'?`data-copy="${item.id}" role="button" tabindex="0" aria-label="Скопировать ссылку"`:''}></div>
+      <div class="row-title">
+        ${state.tab==='anti'
+          ? `<button class="linklike" data-copy="${item.id}" title="Скопировать ссылку">${esc(item.title)}</button>`
+          : `<a href="${esc(item.url)}" target="_blank" rel="noopener">${esc(item.title)}</a>`}
+        <div class="row-meta"><span>${esc(item.category)}</span><span class="sep"></span><span>${esc(item.duration)}</span>${item.flags.slice(0,2).map(f=>`<span class="tag ${tagClass(f)}">${esc(f)}</span>`).join('')}</div>
+      </div>
+    </div>
+    <div class="channel">${esc(item.channel)}<span>@${esc(item.channelId)}</span></div>
+    <div class="res">${esc(item.resolution)}<small>${state.tab === "done" ? "проверено" : "источник"}</small></div>
+    <div class="row-actions">${actions[state.tab] || ""}</div>
+  </article>`;
+}
+function listHTML() {
+  const items = filteredForTab();
+  if (!items.length) return `<div class="empty"><b>Здесь пока пусто</b>${state.search ? "Измени запрос или сбрось поиск." : "Новые карточки появятся после поиска."}</div>`;
+  if (state.tab !== "done") return items.map(rowHTML).join("");
+  const groups = {};
+  items.forEach(it => { const d = it.date || "Без даты"; (groups[d] ||= []).push(it); });
+  return Object.entries(groups).map(([date, arr]) => `<section class="date-group"><h3 class="date-head">${date} <span>${arr.length} ${arr.length===1?'видео':'видео'}</span></h3><div class="list">${arr.map(rowHTML).join("")}</div></section>`).join("");
+}
+function statusMark(check, index) {
+  if (/нет|чист|виден|разреш|звук|канал/i.test(check)) return "ok";
+  return "ok";
+}
+function inspectorHTML() {
+  const item = DATA.find(x => x.id === state.selected) || filteredForTab()[0] || DATA[0];
+  if (!item) return "";
+  const c = item.checks || [];
+  const title = state.view === "tasks" ? "Задача" : "Карточка видео";
+  return `<div class="inspect-top"><h2>${title}</h2><button class="kebab" aria-label="Меню">···</button></div>
+    ${state.view === "tasks" ? `<div class="note">Выбери задачу слева, чтобы посмотреть параметры запуска. В рабочей версии здесь будет журнал выполнения и ссылки, которые нашёл агент.</div>` : `
+    <div class="inspect-thumb" style="background-image:url('${esc(item.thumb)}')"></div>
+    <h3 class="inspect-title">${esc(item.title)}</h3>
+    <div class="inspect-sub">${esc(item.channel)} · ${esc(item.category)}<br>${esc(item.duration)} · ${esc(item.resolution)} · добавлено ${esc(item.added)}</div>
+    <div class="inspect-actions">${item.stage==='anti'
+      ? `<button class="btn primary" data-copy="${item.id}">${icon('copy')} Копировать ссылку</button>`
+      : `<a class="btn" href="${esc(item.url)}" target="_blank" rel="noopener">${icon('external')} YouTube</a>`}</div>
+    <div class="section-rule"></div>
+    <div class="tiny-label">Этап</div>
+    <div class="checkline"><span class="mark ${item.stage==='rejected'?'bad':'ok'}">${item.stage==='rejected'?'!':icon('check',10)}</span><span>${stageNames[item.stage]}</span></div>
+    <div class="section-rule"></div>
+    <div class="section-label">Первичные проверки</div>
+    ${c.map((x,i)=>`<div class="checkline"><span class="mark ${statusMark(x,i)}">${icon('check',10)}</span><span>${esc(x)}</span></div>`).join("")}
+    ${item.report ? `<div class="section-rule"></div><div class="section-label">Отчёт проверки <span class="tag amber">2 сигнала</span></div>${item.report.map(r=>`<div class="report"><div class="report-head"><b>Возможный артефакт</b><span class="timecode">${r.time}</span></div><p>${esc(r.text)}</p></div>`).join("")}` : ""}
+    <div class="section-rule"></div>
+    <div class="tiny-label">Заметка</div><div class="note">${esc(item.note || "Без заметки.")}</div>
+    `}`;
+}
+function render() {
+  const isTasks = state.view === "tasks";
+  $('#pipelineView').hidden = isTasks;
+  $('#tasksView').hidden = !isTasks;
+  $('#eyebrow').textContent = isTasks ? "Планировщик / очередь" : "SFT / поток ссылок";
+  $('#pageTitle').textContent = isTasks ? "Задачи" : "Видео-конвейер";
+  $('#pageSubtitle').textContent = isTasks ? "Запланированные партии поиска и текущий прогресс." : "Поиск, первичный отсев и передача кандидатов на ручную проверку.";
+  $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === state.tab));
+  updateCounts();
+  if (isTasks) {
+    $('#list').innerHTML = "";
+    $('#listNote').textContent = "";
+    renderTasks();
+  } else {
+    $('#list').innerHTML = listHTML();
+    const selected = DATA.find(x => x.id === state.selected);
+    if (!selected || !filteredForTab().some(x => x.id === state.selected)) {
+      const first = filteredForTab()[0]; if (first) state.selected = first.id;
+    }
+    $('#list').innerHTML = listHTML();
+  }
+  $('#inspector').innerHTML = isTasks ? taskInspectorHTML() : inspectorHTML();
+}
+function renderTasks() {
+  $('#taskGrid').innerHTML = TASKS.map(t => `<article class="task-card">
+    <div class="task-head"><h4>${esc(t.title)}</h4><span class="tag ${t.tone}">${esc(t.status)}</span></div>
+    <div class="task-meta"><span>${esc(t.category)}</span><span>${esc(t.count)} ссылок</span><span>${t.when}</span></div>
+    <div class="progress"><i style="width:${Math.max(3,Math.round(t.progress/t.count*100))}%"></i></div>
+    <div class="task-foot"><span>${t.progress ? `${t.progress} из ${t.count} обработано` : "ещё не запускалась"}</span><button data-task-open="${t.id}">Открыть</button></div>
+  </article>`).join("");
+}
+function taskInspectorHTML() {
+  return `<div class="inspect-top"><h2>Параметры</h2><button class="kebab" aria-label="Меню">···</button></div>
+  <div class="inspect-title" style="font-size:17px">Ночной сбор · рыбы</div>
+  <div class="inspect-sub">Запланирован на 05.12.2026, 04:00<br>Project: 86_87 · SFT YouTube + Vimeo</div>
+  <div class="section-rule"></div>
+  <div class="checkline"><span class="mark ok">${icon('check',10)}</span><span>Лимит: 10 видео с канала</span></div>
+  <div class="checkline"><span class="mark ok">${icon('check',10)}</span><span>Только обычные видео, без Shorts</span></div>
+  <div class="checkline"><span class="mark wait">${icon('clock',10)}</span><span>Ожидает запуска</span></div>
+  <div class="section-rule"></div><div class="tiny-label">Ключевые слова</div><div class="note">underwater fish, coral reef, sea turtle</div>`;
+}
+function toast(msg) {
+  const el = $('#toast'); el.textContent = msg; el.classList.add('show');
+  clearTimeout(window.__toast); window.__toast = setTimeout(() => el.classList.remove('show'), 2400);
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch {
+    const t = document.createElement('textarea'); t.value = text; t.style.position='fixed'; t.style.opacity='0';
+    document.body.appendChild(t); t.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch {}
+    t.remove(); return ok;
+  }
+}
+function move(id, nextStage) {
+  const item = DATA.find(x => x.id === id); if (!item) return;
+  item.stage = nextStage;
+  if (nextStage === "done") item.date = "04.12.2026";
+  if (nextStage === "rejected") item.flags = ["Отклонено", ...item.flags.filter(f => f !== "Отклонено").slice(0,1)];
+  if (nextStage === "verify") item.dupe = "new";
+  state.selected = id;
+  render();
+  toast(nextStage === "anti" ? "Ссылка перешла в «Анти-дубль»" : nextStage === "verify" ? "Ссылка отправлена на полную проверку" : nextStage === "done" ? "Видео добавлено в «Готово»" : "Видео отклонено");
+}
+
+$('#list').addEventListener('click', async (e) => {
+  const action = e.target.closest('[data-next],[data-copy],[data-dupe],[data-reject],[data-restore]');
+  const row = e.target.closest('[data-id]');
+  if (action) {
+    e.preventDefault(); e.stopPropagation();
+    const { next, copy, dupe, reject, restore } = action.dataset;
+    if (copy) { const ok = await copyText(DATA.find(x=>x.id===copy).url); toast(ok ? "Ссылка скопирована" : "Не удалось скопировать"); return; }
+    if (next) { const item = DATA.find(x=>x.id===next); move(next, item.stage === "new" ? "anti" : item.stage === "anti" ? "verify" : "done"); return; }
+    if (dupe) { const item = DATA.find(x=>x.id===dupe); item.flags = ["Дубль", ...item.flags.filter(f=>!["Новое","Дубль"].includes(f))]; item.stage = "rejected"; item.note = "Ссылка уже есть в базе анти-дубля."; state.selected = dupe; render(); toast("Отмечено как дубль"); return; }
+    if (reject) { const item = DATA.find(x=>x.id===reject); item.stage="rejected"; item.flags=["Артефакт", ...item.flags.filter(f=>!["Проверено","Нужна проверка"].includes(f))]; item.note="Проверяющий подтвердил артефакт."; state.selected=reject; render(); toast("Видео отклонено"); return; }
+    if (restore) { const item = DATA.find(x=>x.id===restore); item.stage="new"; item.flags=["Возвращено"]; item.note="Возвращено в очередь на повторную проверку."; state.selected=restore; render(); toast("Ссылка возвращена в «Новые»"); return; }
+  }
+  if (row) { state.selected = row.dataset.id; render(); }
+});
+$('#list').addEventListener('click', (e) => {
+  if (e.target.closest('a')) e.stopPropagation();
+}, true);
+$('#list').addEventListener('keydown', async (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-copy]')) {
+    e.preventDefault();
+    const item = DATA.find(x => x.id === e.target.dataset.copy);
+    if (item) toast((await copyText(item.url)) ? "Ссылка скопирована" : "Не удалось скопировать");
+  }
+});
+$('#inspector').addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-copy]');
+  if (!btn) return;
+  const item = DATA.find(x => x.id === btn.dataset.copy);
+  if (item) toast((await copyText(item.url)) ? "Ссылка скопирована" : "Не удалось скопировать");
+});
+
+$$('.tab').forEach(tab => tab.addEventListener('click', () => {
+  state.tab = tab.dataset.tab; state.view = "pipeline"; state.search = ""; $('#searchInput').value = "";
+  const first = filteredForTab()[0]; if (first) state.selected = first.id;
+  render();
+}));
+$('#searchInput').addEventListener('input', e => { state.search = e.target.value; render(); });
+$$('.rail-btn').forEach(btn => btn.addEventListener('click', () => {
+  if (!btn.dataset.view || btn.dataset.view === 'database') { if(btn.dataset.view==='database') toast("База появится в следующей версии"); return; }
+  $$('.rail-btn').forEach(b => b.classList.remove('active')); btn.classList.add('active');
+  state.view = btn.dataset.view; render();
+}));
+$('#newTaskBtn').addEventListener('click', () => $('#taskModal').classList.add('open'));
+$$('[data-close-modal]').forEach(x => x.addEventListener('click', () => $('#taskModal').classList.remove('open')));
+$('#taskForm').addEventListener('submit', e => {
+  e.preventDefault();
+  TASKS.unshift({id:'t'+(TASKS.length+1), title:$('#taskName').value || 'Новая задача', category:$('#taskCategory').value, queries:$('#taskQueries').value, count:+$('#taskCount').value||10, progress:0, status:'Запланирована', when:'05.12.2026, '+$('#taskTime').value, tone:'blue'});
+  $('#taskModal').classList.remove('open'); renderTasks(); toast('Задача создана');
+});
+$('#openSettings').addEventListener('click', () => toast("Настройки появятся в следующей версии"));
+document.addEventListener('keydown', e => { if (e.key === '/' && document.activeElement.tagName !== 'INPUT') { e.preventDefault(); state.view='pipeline'; $('#searchInput').focus(); } });
+$('#taskGrid').addEventListener('click', e => { if(e.target.closest('[data-task-open]')) toast('Открытие задачи будет в следующей версии'); });
+
+render();
+</script>
+</body>
+</html>
