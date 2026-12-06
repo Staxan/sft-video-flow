@@ -122,14 +122,18 @@ class ReviewManager:
             "--no-playlist",
             "--skip-download",
             "--no-warnings",
+            "--js-runtimes",
+            "node",
+            "--remote-components",
+            "ejs:github",
+            "--socket-timeout",
+            "20",
             "--print",
             "%(duration)s",
             url,
         ]
-        if "youtu" in url:
-            command[5:5] = ["--extractor-args", "youtube:player_client=mediaconnect"]
         try:
-            result = _run(command, self.root, 45)
+            result = _run(command, self.root, 60)
             for line in reversed(result.stdout.splitlines()):
                 try:
                     value = float(line.strip())
@@ -164,6 +168,8 @@ class ReviewManager:
             "--newline",
             "--js-runtimes",
             "node",
+            "--remote-components",
+            "ejs:github",
             "--socket-timeout",
             "20",
             "--retries",
