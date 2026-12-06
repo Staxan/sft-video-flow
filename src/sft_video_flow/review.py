@@ -187,7 +187,7 @@ class ReviewManager:
             "--download-sections",
             f"*{start:.3f}-{end:.3f}",
             "-f",
-            "232/22/b[height<=720]",
+            "232+140/22+140/b",
             "--merge-output-format",
             "mp4",
             "-o",
