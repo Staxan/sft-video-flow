@@ -271,10 +271,20 @@ class ReviewManager:
         return points
 
     def _run(self, job_id: str, candidate: dict[str, Any], job_dir: Path) -> None:
+        def note(message: str) -> None:
+            try:
+                with (job_dir / "job.log").open("a", encoding="utf-8") as handle:
+                    handle.write(f"{_now()} {message}\n")
+            except OSError:
+                pass
+
+        note("start")
         try:
             self._update(job_id, status="downloading", phase="Получаю длительность", progress=2)
+            note("duration")
             fallback = float(candidate.get("duration_ms") or 0) / 1000
             duration = self._duration(candidate["canonical_url"], fallback)
+            note(f"duration={duration}")
             if duration <= 0:
                 raise RuntimeError("не удалось определить длительность видео")
             if duration > MAX_REVIEW_SECONDS:
@@ -286,12 +296,15 @@ class ReviewManager:
                 raise RuntimeError("Видео короче 5 секунд")
             ranges = self._plan(duration)
             self._update(job_id, duration=round(duration, 3), progress=4, phase="Скачиваю видео")
+            note(f"ranges={len(ranges)}")
             source = self._download_source(job_dir, candidate["canonical_url"])
+            note(f"source={source} size={source.stat().st_size}")
             self._update(job_id, progress=30, phase="Нарезаю фрагменты")
 
             downloaded: list[tuple[int, float, float, Path]] = []
             for index, (start, end) in enumerate(ranges, start=1):
                 path = self._cut_segment(source, job_dir, index, start, end)
+                note(f"cut {index} {path.stat().st_size}")
                 downloaded.append((index, start, end, path))
                 self._update(
                     job_id,
@@ -367,12 +380,13 @@ class ReviewManager:
                 timeline=timeline,
             )
             self._write(job_id)
-        except Exception as error:  # noqa: BLE001 - job boundary must surface any failure
+        except BaseException as error:  # noqa: BLE001 - job boundary must surface any failure
+            note(f"FAILED {type(error).__name__}: {error}")
             self._update(
                 job_id,
                 status="failed",
                 phase="Ошибка",
-                error=str(error),
+                error=f"{type(error).__name__}: {error}",
                 progress=100,
             )
             self._write(job_id)
