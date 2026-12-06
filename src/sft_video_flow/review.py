@@ -160,7 +160,7 @@ class ReviewManager:
         index: int,
         start: float,
         end: float,
-        timeout: int = 240,
+        timeout: int = 120,
     ) -> Path:
         target = job_dir / "segments" / f"seg_{index:02d}.%(ext)s"
         command = [
@@ -170,8 +170,12 @@ class ReviewManager:
             "--no-playlist",
             "--no-progress",
             "--newline",
+            "--js-runtimes",
+            "node",
+            "--socket-timeout",
+            "20",
             "--retries",
-            "3",
+            "2",
             "--fragment-retries",
             "10",
             "--download-sections",
