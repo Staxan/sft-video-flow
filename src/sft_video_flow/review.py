@@ -10,7 +10,7 @@ import subprocess
 import sys
 import threading
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -157,8 +157,16 @@ class ReviewManager:
             ranges.append((round(start, 3), round(start + length, 3)))
         return ranges
 
-    def _download_source(self, job_dir: Path, url: str, timeout: int = 300) -> Path:
-        target = job_dir / "source.%(ext)s"
+    def _download_segment(
+        self,
+        job_dir: Path,
+        url: str,
+        index: int,
+        start: float,
+        end: float,
+        timeout: int = 120,
+    ) -> Path:
+        target = job_dir / "segments" / f"seg_{index:02d}.%(ext)s"
         command = [
             sys.executable,
             "-m",
@@ -173,11 +181,13 @@ class ReviewManager:
             "--socket-timeout",
             "20",
             "--retries",
-            "3",
+            "2",
             "--fragment-retries",
             "20",
+            "--download-sections",
+            f"*{start:.3f}-{end:.3f}",
             "-f",
-            "bv*[vcodec^=avc1][height<=720]+ba/b[height<=720]",
+            "232/22/b[height<=720]",
             "--merge-output-format",
             "mp4",
             "-o",
@@ -187,47 +197,12 @@ class ReviewManager:
         result = _run(command, job_dir, timeout)
         if result.returncode != 0:
             message = (result.stderr or result.stdout or "").strip().splitlines()
-            raise RuntimeError(message[-1] if message else "не удалось скачать видео")
-        files = [path for path in job_dir.glob("source.*") if path.suffix in {".mp4", ".mkv", ".webm"}]
-        if not files or files[0].stat().st_size < 65536:
-            raise RuntimeError("видео не скачалось")
+            raise RuntimeError(message[-1] if message else "не удалось скачать фрагмент")
+        files = sorted((job_dir / "segments").glob(f"seg_{index:02d}.*"))
+        files = [path for path in files if path.suffix in {".mp4", ".webm", ".mkv"}]
+        if not files or files[0].stat().st_size < 4096:
+            raise RuntimeError("фрагмент не создан")
         return files[0]
-
-    def _cut_segment(self, source: Path, job_dir: Path, index: int, start: float, end: float) -> Path:
-        target = job_dir / "segments" / f"seg_{index:02d}.mp4"
-        command = [
-            self.ffmpeg,
-            "-y",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-ss",
-            f"{start:.3f}",
-            "-t",
-            f"{end - start:.3f}",
-            "-i",
-            str(source),
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "23",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "96k",
-            "-movflags",
-            "+faststart",
-            str(target),
-        ]
-        result = _run(command, job_dir, 90)
-        if result.returncode != 0 or not target.is_file() or target.stat().st_size < 4096:
-            message = (result.stderr or result.stdout or "").strip().splitlines()
-            raise RuntimeError(message[-1] if message else "не удалось нарезать фрагмент")
-        return target
 
     def _block_scores(self, segment: Path, source_start: float) -> list[dict[str, float]]:
         meta_name = f"{segment.stem}.blocks.txt"
@@ -295,22 +270,34 @@ class ReviewManager:
             if duration < 5:
                 raise RuntimeError("Видео короче 5 секунд")
             ranges = self._plan(duration)
-            self._update(job_id, duration=round(duration, 3), progress=4, phase="Скачиваю видео")
+            self._update(job_id, duration=round(duration, 3), progress=4, phase="Скачиваю фрагменты")
             note(f"ranges={len(ranges)}")
-            source = self._download_source(job_dir, candidate["canonical_url"])
-            note(f"source={source} size={source.stat().st_size}")
-            self._update(job_id, progress=30, phase="Нарезаю фрагменты")
 
             downloaded: list[tuple[int, float, float, Path]] = []
-            for index, (start, end) in enumerate(ranges, start=1):
-                path = self._cut_segment(source, job_dir, index, start, end)
-                note(f"cut {index} {path.stat().st_size}")
-                downloaded.append((index, start, end, path))
-                self._update(
-                    job_id,
-                    progress=30 + int(36 * index / len(ranges)),
-                    phase=f"Нарезано {index} из {len(ranges)}",
-                )
+            with ThreadPoolExecutor(max_workers=min(4, len(ranges))) as pool:
+                futures = {
+                    pool.submit(
+                        self._download_segment,
+                        job_dir,
+                        candidate["canonical_url"],
+                        index,
+                        start,
+                        end,
+                    ): (index, start, end)
+                    for index, (start, end) in enumerate(ranges, start=1)
+                }
+                for future in as_completed(futures):
+                    index, start, end = futures[future]
+                    path = future.result()
+                    downloaded.append((index, start, end, path))
+                    done = len(downloaded)
+                    self._update(
+                        job_id,
+                        progress=4 + int(62 * done / len(ranges)),
+                        phase=f"Скачано {done} из {len(ranges)}",
+                    )
+            downloaded.sort(key=lambda item: item[0])
+            note(f"downloaded={len(downloaded)}")
 
             self._update(job_id, status="analyzing", phase="Ищу блоки", progress=68)
             segments: list[dict[str, Any]] = []
