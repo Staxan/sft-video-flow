@@ -415,14 +415,14 @@ async function saveSettings(event) {
 
 async function importCandidate(event) {
   event.preventDefault();
-  const payload = {
-    url: $("#importUrl").value.trim(),
-    title: $("#importTitle").value.trim() || null,
-    category: $("#importCategory").value.trim() || "Без категории",
-    channel_name: $("#importChannel").value.trim() || null,
-    note: $("#importNote").value.trim() || null,
-  };
   try {
+    const payload = {
+      url: $("#importUrl").value.trim(),
+      title: $("#importTitle").value.trim() || null,
+      category: $("#importCategory").value.trim() || "Без категории",
+      channel_name: $("#importChannel").value.trim() || null,
+      note: $("#importNote").value.trim() || null,
+    };
     const created = await api("/api/candidates", { method: "POST", body: JSON.stringify(payload) });
     state.candidates.unshift(created);
     state.selectedId = created.id;
