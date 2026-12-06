@@ -272,19 +272,16 @@ Expected: all fixtures normalize deterministically.
 ```text
 new -> anti
 new -> rejected
-anti -> verify
+anti -> done
 anti -> rejected
-anti -> new
-verify -> ready
-verify -> rejected
-ready -> verify
+done -> rejected
 rejected -> new
 ```
 
 **Rules:**
 
 - invalid transition raises `InvalidTransition`;
-- `anti -> verify` requires `duplicate_status == "new"`;
+- after the anti-duplicate check the user can move the item directly to `done`;
 - `rejected` requires a rejection code;
 - every transition writes an audit event.
 

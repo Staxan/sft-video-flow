@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from .config import AppConfig
 from .db import Database, seed_demo
+from .metadata import fetch_youtube_metadata, split_urls
 from .repository import (
     CandidateConflict,
     CandidateNotFound,
@@ -24,6 +26,12 @@ class CandidateCreate(BaseModel):
     title: str | None = None
     category: str = "Без категории"
     channel_name: str | None = None
+    note: str | None = None
+
+
+class CandidateBulkCreate(BaseModel):
+    urls: list[str] | str
+    category: str = "Без категории"
     note: str | None = None
 
 
@@ -112,13 +120,58 @@ def create_app(config: AppConfig | dict[str, Any] | None = None) -> FastAPI:
 
     @app.post("/api/candidates", status_code=201)
     async def create_candidate(payload: CandidateCreate):
+        metadata = None
+        if cfg.enrich_metadata and (not payload.title or not payload.channel_name):
+            metadata = fetch_youtube_metadata(payload.url)
         return repo.create_candidate(
             url=payload.url,
-            title=payload.title,
+            title=payload.title or (metadata.title if metadata else None),
             category=payload.category,
-            channel_name=payload.channel_name,
+            channel_name=payload.channel_name or (metadata.channel_name if metadata else None),
+            channel_id=metadata.channel_id if metadata else None,
+            channel_url=metadata.channel_url if metadata else None,
             note=payload.note,
         )
+
+    @app.post("/api/candidates/bulk", status_code=201)
+    async def create_candidates_bulk(payload: CandidateBulkCreate):
+        raw = "\n".join(payload.urls) if isinstance(payload.urls, list) else payload.urls
+        urls = split_urls(raw)
+        if not urls:
+            return {"created": [], "duplicates": [], "invalid": [], "total": 0}
+
+        if cfg.enrich_metadata:
+            with ThreadPoolExecutor(max_workers=min(8, len(urls))) as pool:
+                metadata_list = list(pool.map(fetch_youtube_metadata, urls))
+        else:
+            metadata_list = [None] * len(urls)
+
+        created: list[dict[str, Any]] = []
+        duplicates: list[str] = []
+        invalid: list[dict[str, str]] = []
+        for url, metadata in zip(urls, metadata_list, strict=True):
+            try:
+                created.append(
+                    repo.create_candidate(
+                        url=url,
+                        title=metadata.title if metadata else None,
+                        category=payload.category,
+                        channel_name=metadata.channel_name if metadata else None,
+                        channel_id=metadata.channel_id if metadata else None,
+                        channel_url=metadata.channel_url if metadata else None,
+                        note=payload.note,
+                    )
+                )
+            except CandidateConflict:
+                duplicates.append(url)
+            except (InvalidVideoURL, ValueError) as error:
+                invalid.append({"url": url, "reason": str(error)})
+        return {
+            "created": created,
+            "duplicates": duplicates,
+            "invalid": invalid,
+            "total": len(urls),
+        }
 
     @app.post("/api/candidates/{candidate_id}/move")
     async def move_candidate(candidate_id: str, payload: MoveRequest):

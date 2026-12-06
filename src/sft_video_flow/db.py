@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS candidates (
   title TEXT NOT NULL,
   channel_id TEXT,
   channel_name TEXT,
+  channel_url TEXT,
   duration_ms INTEGER,
   width INTEGER,
   height INTEGER,
@@ -132,6 +133,13 @@ class Database:
     def initialize(self) -> None:
         with self.connect() as conn:
             conn.executescript(SCHEMA)
+            columns = {
+                row["name"] for row in conn.execute("PRAGMA table_info(candidates)").fetchall()
+            }
+            if "channel_url" not in columns:
+                conn.execute("ALTER TABLE candidates ADD COLUMN channel_url TEXT")
+            # The separate manual-review tab was removed; keep its items as ready.
+            conn.execute("UPDATE candidates SET stage = 'done' WHERE stage = 'verify'")
             for key, value in DEFAULT_SETTINGS.items():
                 conn.execute(
                     "INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)",

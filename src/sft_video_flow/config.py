@@ -29,6 +29,7 @@ class AppConfig:
     host: str = "127.0.0.1"
     port: int = 8766
     demo: bool = False
+    enrich_metadata: bool = True
 
     @classmethod
     def load(cls) -> AppConfig:
@@ -37,6 +38,8 @@ class AppConfig:
             host=os.environ.get("SFT_VIDEO_FLOW_HOST", "127.0.0.1"),
             port=int(os.environ.get("SFT_VIDEO_FLOW_PORT", "8766")),
             demo=os.environ.get("SFT_VIDEO_FLOW_DEMO", "").lower() in {"1", "true", "yes"},
+            enrich_metadata=os.environ.get("SFT_VIDEO_FLOW_ENRICH_METADATA", "1").lower()
+            not in {"0", "false", "no"},
         )
 
     @property

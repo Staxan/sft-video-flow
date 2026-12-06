@@ -8,7 +8,7 @@ from sft_video_flow.app import create_app
 
 @pytest.fixture()
 def client(tmp_path):
-    app = create_app({"data_dir": tmp_path, "demo": False})
+    app = create_app({"data_dir": tmp_path, "demo": False, "enrich_metadata": False})
     with TestClient(app) as test_client:
         yield test_client
 
@@ -42,19 +42,31 @@ def test_duplicate_import_is_rejected(client):
     assert second.status_code == 409
 
 
-def test_anti_requires_new_duplicate_status(client):
+def test_anti_then_done_skips_manual_review(client):
     item = client.post("/api/candidates", json={"url": "https://youtu.be/A7kBN0rs1SI"}).json()
     assert client.post(f"/api/candidates/{item['id']}/move", json={"stage": "anti"}).status_code == 200
 
-    blocked = client.post(f"/api/candidates/{item['id']}/move", json={"stage": "verify"})
-    assert blocked.status_code == 422
-    assert "анти-дубля" in blocked.json()["detail"]
-
-    marked = client.post(f"/api/candidates/{item['id']}/duplicate", json={"status": "new"})
-    assert marked.status_code == 200
-    moved = client.post(f"/api/candidates/{item['id']}/move", json={"stage": "verify"})
+    moved = client.post(f"/api/candidates/{item['id']}/move", json={"stage": "done"})
     assert moved.status_code == 200
-    assert moved.json()["stage"] == "verify"
+    assert moved.json()["stage"] == "done"
+
+
+def test_new_can_be_rejected_directly(client):
+    item = client.post("/api/candidates", json={"url": "https://youtu.be/A7kBN0rs1SI"}).json()
+    rejected = client.post(f"/api/candidates/{item['id']}/move", json={"stage": "rejected"})
+    assert rejected.status_code == 200
+    assert rejected.json()["stage"] == "rejected"
+
+
+def test_bulk_import_splits_and_skips_duplicates(client):
+    client.post("/api/candidates", json={"url": "https://youtu.be/A7kBN0rs1SI"})
+    raw = "https://youtu.be/A7kBN0rs1SI\nhttps://www.youtube.com/watch?v=CQZAh1zk2fM\nhttps://example.com/no-video\n"
+    result = client.post("/api/candidates/bulk", json={"urls": raw})
+    assert result.status_code == 201
+    payload = result.json()
+    assert len(payload["created"]) == 1
+    assert payload["duplicates"] == ["https://youtu.be/A7kBN0rs1SI"]
+    assert len(payload["invalid"]) == 1
 
 
 def test_duplicate_status_rejects_candidate(client):

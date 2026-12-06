@@ -321,7 +321,13 @@
     height: 37px; border: 1px solid var(--line); border-radius: 8px; background: #fff;
     padding: 0 9px; outline: 0;
   }
-  .field input:focus, .field select:focus { border-color: #86a3f2; box-shadow: 0 0 0 3px #e3ebff; }
+  .field textarea {
+    border: 1px solid var(--line); border-radius: 8px; background: #fff;
+    padding: 9px; outline: 0; resize: vertical; min-height: 130px;
+    font: inherit; line-height: 1.45;
+  }
+  .field input:focus, .field select:focus, .field textarea:focus { border-color: #86a3f2; box-shadow: 0 0 0 3px #e3ebff; }
+  .form-hint { margin-top: 8px; color: var(--muted); font-size: 11px; line-height: 1.45; }
   .modal-actions { display: flex; justify-content: flex-end; gap: 7px; margin-top: 20px; }
 
   /* Toast */

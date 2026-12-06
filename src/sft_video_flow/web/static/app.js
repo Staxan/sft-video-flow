@@ -4,7 +4,6 @@ const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const STAGE_LABELS = {
   new: "Новые",
   anti: "Анти-дубль",
-  verify: "Проверка",
   done: "Готово",
   rejected: "Отклонено",
 };
@@ -15,7 +14,7 @@ const state = {
   query: "",
   selectedId: null,
   candidates: [],
-  stats: { counts: { new: 0, anti: 0, verify: 0, done: 0, rejected: 0 }, total: 0, channels: {} },
+  stats: { counts: { new: 0, anti: 0, done: 0, rejected: 0 }, total: 0, channels: {} },
   settings: {},
   tasks: [],
   pendingTheme: null,
@@ -125,27 +124,37 @@ function filteredList() {
 }
 
 function rowActions(item) {
-  const open = `<a class="btn" href="${esc(item.canonical_url)}" target="_blank" rel="noopener" title="Открыть на YouTube">${icon("external")}</a>`;
+  const open = `<a class="btn icon" href="${esc(item.canonical_url)}" target="_blank" rel="noopener" title="Открыть на YouTube">${icon("external")}</a>`;
+  const reject = `<button class="btn danger icon" data-action="move" data-stage="rejected" data-id="${item.id}" title="Отклонить">×</button>`;
   if (state.tab === "new") {
-    return `${open}<button class="btn primary" data-action="move" data-stage="anti" data-id="${item.id}">Дальше</button>`;
+    return `${open}${reject}<button class="btn primary" data-action="move" data-stage="anti" data-id="${item.id}">Дальше</button>`;
   }
   if (state.tab === "anti") {
-    const copy = `<button class="btn" data-action="copy" data-id="${item.id}" title="Копировать ссылку">${icon("copy")}</button>`;
-    if (item.duplicate_status === "new") {
-      return `${copy}<button class="btn primary" data-action="move" data-stage="verify" data-id="${item.id}">Дальше</button>`;
-    }
+    const copy = `<button class="btn icon" data-action="copy" data-id="${item.id}" title="Копировать ссылку">${icon("copy")}</button>`;
     if (item.duplicate_status === "duplicate") {
-      return `${copy}<span class="tag red">Дубль</span>`;
+      return `${copy}${reject}<span class="tag red">Дубль</span>`;
     }
-    return `${copy}<button class="btn danger" data-action="duplicate" data-id="${item.id}">Дубль</button><button class="btn" data-action="dupe-new" data-id="${item.id}">Новое</button>`;
-  }
-  if (state.tab === "verify") {
-    return `${open}<button class="btn danger" data-action="move" data-stage="rejected" data-id="${item.id}">Отклонить</button><button class="btn primary" data-action="move" data-stage="done" data-id="${item.id}">Готово</button>`;
+    return `${copy}${reject}<button class="btn danger" data-action="duplicate" data-id="${item.id}">Дубль</button><button class="btn primary" data-action="move" data-stage="done" data-id="${item.id}">Далее</button>`;
   }
   if (state.tab === "done") {
-    return `<button class="btn" data-action="copy" data-id="${item.id}" title="Копировать ссылку">${icon("copy")}</button>${open}`;
+    return `<button class="btn icon" data-action="copy" data-id="${item.id}" title="Копировать ссылку">${icon("copy")}</button>${open}`;
   }
   return `${open}<button class="btn" data-action="move" data-stage="new" data-id="${item.id}">Вернуть</button>`;
+}
+
+function formatAddedTime(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" }).format(date);
+}
+
+function channelHref(item) {
+  if (item.channel_url) return item.channel_url;
+  const id = item.channel_id || "";
+  if (!id) return "";
+  if (id.startsWith("UC")) return `https://www.youtube.com/channel/${id}`;
+  return `https://www.youtube.com/@${id.replace(/^@/, "")}`;
 }
 
 function rowHTML(item) {
@@ -157,6 +166,11 @@ function rowHTML(item) {
   const thumb = antiCopy
     ? `<button class="thumb copyable" style="background-image:url('${esc(item.thumbnail_url || "")}')" data-action="copy" data-id="${item.id}" aria-label="Копировать ссылку"></button>`
     : `<div class="thumb" style="background-image:url('${esc(item.thumbnail_url || "")}')"></div>`;
+  const channelUrl = channelHref(item);
+  const channel = channelUrl
+    ? `<a href="${esc(channelUrl)}" target="_blank" rel="noopener">${esc(item.channel_name || "Канал")}</a>`
+    : esc(item.channel_name || "Не указан");
+  const added = formatAddedTime(item.created_at);
   return `<article class="row ${state.selectedId === item.id ? "selected" : ""}" data-id="${item.id}">
     <div class="row-main">
       ${thumb}
@@ -164,11 +178,12 @@ function rowHTML(item) {
         ${title}
         <div class="row-meta">
           <span>${esc(item.category)}</span><span class="sep"></span><span>${esc(item.duration)}</span>
+          ${added ? `<span class="sep"></span><span>${added}</span>` : ""}
           ${flags.map((flag) => `<span class="tag ${tagClass(flag)}">${esc(flag)}</span>`).join("")}
         </div>
       </div>
     </div>
-    <div class="channel">${esc(item.channel_name || "Не указан")}<span>${esc(item.channel_id ? "@" + item.channel_id : "канал не задан")}</span></div>
+    <div class="channel">${channel}<span>${esc(item.channel_id ? "@" + item.channel_id : "канал не задан")}</span></div>
     <div class="res">${esc(item.resolution_label || "неизвестно")}<small>${item.stage === "done" ? "проверено" : "источник"}</small></div>
     <div class="row-actions">${rowActions(item)}</div>
   </article>`;
@@ -191,6 +206,37 @@ function dateGroups(items) {
   return [...groups.entries()].sort((a, b) => b[0].localeCompare(a[0], "ru"));
 }
 
+function localDateKey(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Без даты";
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function addedDateLabel(key) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return key;
+  const today = localDateKey(new Date().toISOString());
+  const yesterdayDate = new Date();
+  yesterdayDate.setDate(yesterdayDate.getDate() - 1);
+  const yesterday = localDateKey(yesterdayDate.toISOString());
+  if (key === today) return "Сегодня";
+  if (key === yesterday) return "Вчера";
+  const [year, month, day] = key.split("-");
+  return `${day}.${month}.${year}`;
+}
+
+function addedGroups(items) {
+  const groups = new Map();
+  for (const item of items) {
+    const key = localDateKey(item.created_at);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(item);
+  }
+  return [...groups.entries()].sort((a, b) => b[0].localeCompare(a[0]));
+}
+
 function listHTML() {
   const items = filteredList();
   if (state.loading && !state.candidates.length) {
@@ -202,12 +248,21 @@ function listHTML() {
       : "Добавь ссылку или создай задачу поиска.";
     return `<div class="empty"><b>Здесь пока пусто</b>${text}</div>`;
   }
-  if (state.tab !== "done") return items.map(rowHTML).join("");
-  return dateGroups(items).map(([date, group]) => `
-    <section class="date-group">
-      <h3 class="date-head">${esc(date)} <span>${group.length} ${plural(group.length, "видео", "видео", "видео")}</span></h3>
-      <div class="list">${group.map(rowHTML).join("")}</div>
-    </section>`).join("");
+  if (state.tab === "done") {
+    return dateGroups(items).map(([date, group]) => `
+      <section class="date-group">
+        <h3 class="date-head">${esc(date)} <span>${group.length} ${plural(group.length, "видео", "видео", "видео")}</span></h3>
+        <div class="list">${group.map(rowHTML).join("")}</div>
+      </section>`).join("");
+  }
+  if (state.tab === "new") {
+    return addedGroups(items).map(([key, group]) => `
+      <section class="date-group">
+        <h3 class="date-head">${esc(addedDateLabel(key))} <span>${group.length} ${plural(group.length, "видео", "видео", "видео")}</span></h3>
+        <div class="list">${group.map(rowHTML).join("")}</div>
+      </section>`).join("");
+  }
+  return items.map(rowHTML).join("");
 }
 
 function checksHTML(item) {
@@ -223,26 +278,33 @@ function inspectorHTML() {
       <div class="empty" style="padding:38px 15px"><b>Ничего не выбрано</b>Выбери ссылку слева.</div>`;
   }
   const antiAction = item.stage === "anti"
-    ? `<button class="btn primary" data-action="copy" data-id="${item.id}">${icon("copy")} Копировать ссылку</button>`
+    ? `<button class="btn" data-action="copy" data-id="${item.id}">${icon("copy")} Копировать</button><button class="btn danger" data-action="duplicate" data-id="${item.id}">Дубль</button><button class="btn primary" data-action="move" data-stage="done" data-id="${item.id}">Далее</button>`
     : `<a class="btn" href="${esc(item.canonical_url)}" target="_blank" rel="noopener">${icon("external")} YouTube</a>`;
+  const rejectAction = ["new", "anti"].includes(item.stage)
+    ? `<button class="btn danger" data-action="move" data-stage="rejected" data-id="${item.id}">Отклонить</button>`
+    : "";
+  const channelUrl = channelHref(item);
+  const channelLine = channelUrl
+    ? `<a href="${esc(channelUrl)}" target="_blank" rel="noopener">${esc(item.channel_name || "Канал")}</a>`
+    : esc(item.channel_name || "Канал не указан");
+  const addedLabel = item.created_at ? new Date(item.created_at).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" }) : "неизвестно";
   const duplicateNote = item.stage === "anti"
     ? `<div class="dupe-state ${esc(item.duplicate_status)}">Анти-дубль: ${item.duplicate_status === "new" ? "новое" : item.duplicate_status === "duplicate" ? "дубль" : "не проверено"}</div>`
     : "";
   return `<div class="inspect-top"><h2>Карточка видео</h2><button class="kebab" aria-label="Меню">···</button></div>
     <div class="inspect-thumb" style="background-image:url('${esc(item.thumbnail_url || "")}')"></div>
     <h3 class="inspect-title">${esc(item.title)}</h3>
-    <div class="inspect-sub">${esc(item.channel_name || "Канал не указан")} · ${esc(item.category)}<br>${esc(item.duration)} · ${esc(item.resolution_label || "разрешение неизвестно")}<br>Добавлено ${esc((item.created_at || "").slice(0, 10))}</div>
+    <div class="inspect-sub">${channelLine} · ${esc(item.category)}<br>${esc(item.duration)} · ${esc(item.resolution_label || "разрешение неизвестно")}<br>Добавлено ${esc(addedLabel)}</div>
     <div class="meta-strip">
       <span class="tag blue">${esc(STAGE_LABELS[item.stage] || item.stage)}</span>
       <span class="tag ${item.duplicate_status === "new" ? "green" : item.duplicate_status === "duplicate" ? "red" : "neutral"}">${item.duplicate_status === "new" ? "Новое" : item.duplicate_status === "duplicate" ? "Дубль" : "Анти-дубль не проверен"}</span>
     </div>
-    <div class="inspect-actions">${antiAction}</div>
+    <div class="inspect-actions">${antiAction}${rejectAction}</div>
     ${duplicateNote}
     <div class="section-rule"></div>
     <div class="section-label">Первичные проверки</div>
     ${checksHTML(item)}
     ${item.report?.findings?.length ? `<div class="section-rule"></div><div class="section-label">Отчёт проверки <span class="tag amber">${item.report.findings.length} сигнала</span></div>${item.report.findings.map((finding) => `<div class="report"><div class="report-head"><b>${esc(finding.title || "Возможный артефакт")}</b><span class="timecode">${esc(finding.time || "?")}</span></div><p>${esc(finding.text || "")}</p></div>`).join("")}` : ""}
-    ${item.stage === "verify" ? `<div class="section-rule"></div><div class="note">Полный анализ ещё не запускался. На этом этапе можно открыть видео и принять решение вручную.</div>` : ""}
     <div class="section-rule"></div>
     <div class="tiny-label">Заметка</div><div class="note">${esc(item.note || "Без заметки.")}</div>`;
 }
@@ -330,8 +392,8 @@ async function moveCandidate(id, stage) {
     const updated = await api(`/api/candidates/${id}/move`, { method: "POST", body: JSON.stringify({ stage }) });
     const index = state.candidates.findIndex((x) => x.id === id);
     if (index >= 0) state.candidates[index] = updated;
-    state.selectedId = id;
     await refreshStats();
+    state.selectedId = currentFilteredItems()[0]?.id || null;
     render();
     toast(`Перемещено: ${STAGE_LABELS[stage] || stage}`);
   } catch (error) {
@@ -347,6 +409,7 @@ async function setDuplicate(id, status) {
     if (status === "duplicate") toast("Отмечено как дубль", "error");
     else toast("Анти-дубль: новое");
     await refreshStats();
+    state.selectedId = currentFilteredItems()[0]?.id || null;
     render();
   } catch (error) {
     toast(error.message, "error");
@@ -416,27 +479,50 @@ async function saveSettings(event) {
 async function importCandidate(event) {
   event.preventDefault();
   try {
-    const payload = {
-      url: $("#importUrl").value.trim(),
-      title: $("#importTitle").value.trim() || null,
-      category: $("#importCategory").value.trim() || "Без категории",
-      channel_name: $("#importChannel").value.trim() || null,
-      note: $("#importNote").value.trim() || null,
-    };
-    const created = await api("/api/candidates", { method: "POST", body: JSON.stringify(payload) });
-    state.candidates.unshift(created);
-    state.selectedId = created.id;
+    const raw = $("#importUrls").value.trim();
+    if (!raw) {
+      $("#importError").textContent = "Вставь хотя бы одну ссылку.";
+      return;
+    }
+    const result = await api("/api/candidates/bulk", {
+      method: "POST",
+      body: JSON.stringify({ urls: raw }),
+    });
+    if (result.created.length) {
+      state.candidates.unshift(...result.created);
+      state.selectedId = result.created[0].id;
+    }
     state.tab = "new";
     $("#importForm").reset();
-    $("#importCategory").value = "Без категории";
     $("#importError").textContent = "";
     closeModal("importModal");
     await refreshStats();
     render();
-    toast("Ссылка добавлена в «Новые»");
+    const parts = [];
+    if (result.created.length) parts.push(`добавлено: ${result.created.length}`);
+    if (result.duplicates.length) parts.push(`уже в базе: ${result.duplicates.length}`);
+    if (result.invalid.length) parts.push(`ошибок: ${result.invalid.length}`);
+    toast(parts.join(", ") || "Ссылки не добавлены", result.invalid.length ? "error" : "default");
   } catch (error) {
     $("#importError").textContent = error.message;
   }
+}
+
+async function openImportModal() {
+  $("#importError").textContent = "";
+  $("#importUrls").value = "";
+  openModal("importModal");
+  try {
+    const text = await navigator.clipboard.readText();
+    const links = text.match(/https?:\/\/[^\s,;]+/g) || [];
+    if (links.length) {
+      $("#importUrls").value = links.join("\n");
+      toast("Ссылки вставлены из буфера");
+    }
+  } catch {
+    // Clipboard read requires a secure context; paste manually if unavailable.
+  }
+  $("#importUrls").focus();
 }
 
 async function createTask(event) {
@@ -509,7 +595,7 @@ $("#searchInput").addEventListener("input", (event) => {
   state.selectedId = filteredList()[0]?.id || null;
   render();
 });
-$("#addCandidateBtn").addEventListener("click", () => openModal("importModal"));
+$("#addCandidateBtn").addEventListener("click", openImportModal);
 $("#importForm").addEventListener("submit", importCandidate);
 $("#openSettings").addEventListener("click", () => {
   fillSettingsForm();

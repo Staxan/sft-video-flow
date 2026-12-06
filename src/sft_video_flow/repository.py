@@ -22,17 +22,13 @@ class InvalidStage(ValueError):
     pass
 
 
-STAGES = {"new", "anti", "verify", "done", "rejected"}
+STAGES = {"new", "anti", "done", "rejected"}
 ALLOWED_TRANSITIONS = {
     ("new", "anti"),
     ("new", "rejected"),
-    ("anti", "verify"),
+    ("anti", "done"),
     ("anti", "rejected"),
-    ("anti", "new"),
-    ("verify", "ready"),
-    ("verify", "done"),
-    ("verify", "rejected"),
-    ("done", "verify"),
+    ("done", "rejected"),
     ("rejected", "new"),
 }
 
@@ -103,6 +99,8 @@ class Repository:
         title: str | None = None,
         category: str = "Без категории",
         channel_name: str | None = None,
+        channel_id: str | None = None,
+        channel_url: str | None = None,
         note: str | None = None,
     ) -> dict[str, Any]:
         normalized = normalize_video_url(url)
@@ -121,18 +119,19 @@ class Repository:
             conn.execute(
                 """INSERT INTO candidates(
                    id, canonical_url, provider, provider_video_id, title,
-                   channel_id, channel_name, thumbnail_url, category, stage,
+                   channel_id, channel_name, channel_url, thumbnail_url, category, stage,
                    duplicate_status, analysis_status, flags_json, checks_json,
                    note, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', 'unchecked', 'not_started', ?, ?, ?, ?, ?)""",
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', 'unchecked', 'not_started', ?, ?, ?, ?, ?)""",
                 (
                     candidate_id,
                     normalized.url,
                     normalized.provider,
                     normalized.video_id,
                     title_value,
-                    None,
+                    channel_id,
                     channel_name or "Не указан",
+                    channel_url,
                     normalized.thumbnail_url,
                     category.strip() or "Без категории",
                     json.dumps(flags, ensure_ascii=False),
@@ -154,10 +153,8 @@ class Repository:
             if not row:
                 raise CandidateNotFound(candidate_id)
             current = row["stage"]
-            if (current, target) not in ALLOWED_TRANSITIONS and not (current == "verify" and target == "done"):
+            if (current, target) not in ALLOWED_TRANSITIONS:
                 raise InvalidStage(f"Переход {current} -> {target} запрещён.")
-            if target == "verify" and row["duplicate_status"] != "new":
-                raise InvalidStage("Сначала отметьте результат анти-дубля как «Новое».")
             now = utc_now()
             date_done = datetime.now().strftime("%d.%m.%Y") if target == "done" else row["date_done"]
             conn.execute(

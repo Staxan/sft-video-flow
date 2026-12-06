@@ -2,7 +2,7 @@
 
 КАДР - портативный плагин и локальное веб-приложение для поиска, первичного отсева, проверки дублей, анализа артефактов и передачи SFT-видеокандидатов.
 
-> Status: Phase 1 implemented. The local queue, SQLite persistence, five-stage web interface, manual import, settings, light/dark/system themes, and task records are working. Search automation, artifact analysis, MCP packaging, and host installers remain planned.
+> Status: Phase 1 implemented. The local queue, SQLite persistence, four-stage web interface, bulk import, automatic channel lookup, settings, light/dark/system themes, and task records are working. Search automation, artifact analysis, MCP packaging, and host installers remain planned.
 
 ## Current app
 
@@ -38,10 +38,10 @@ Override with `SFT_VIDEO_FLOW_HOME`.
 - Move candidates through explicit stages:
   - new
   - anti-duplicate
-  - full review
-  - ready
+  - done
   - rejected
 - Copy links on the anti-duplicate stage with one click.
+- Import one or many links at once; the channel and title are resolved from YouTube metadata.
 - Preserve per-channel limits and normalized links.
 - Run a preliminary checklist before handing links to the human reviewer.
 - Run a deeper local analysis after the human confirms the candidate.
