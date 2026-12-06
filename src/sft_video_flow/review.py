@@ -1,0 +1,358 @@
+from __future__ import annotations
+
+import copy
+import json
+import math
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+MAX_REVIEW_SECONDS = 300
+SEGMENT_SECONDS = 8.0
+MAX_SEGMENTS = 12
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _pct(values: list[float], fraction: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    index = min(len(ordered) - 1, max(0, round((len(ordered) - 1) * fraction)))
+    return ordered[index]
+
+
+def _run(command: list[str], cwd: Path, timeout: int) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        command,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+
+
+class ReviewManager:
+    """Build short review playlists and score blockiness with ffmpeg."""
+
+    def __init__(self, root: Path, max_workers: int = 2) -> None:
+        self.root = root
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+        self._jobs: dict[str, dict[str, Any]] = {}
+        self._lock = threading.Lock()
+        self._executor = ThreadPoolExecutor(max_workers=max_workers)
+
+    def start(self, candidate: dict[str, Any]) -> dict[str, Any]:
+        job_id = "r_" + uuid.uuid4().hex[:12]
+        job_dir = self.root / job_id
+        (job_dir / "segments").mkdir(parents=True, exist_ok=True)
+        job: dict[str, Any] = {
+            "id": job_id,
+            "candidate_id": candidate["id"],
+            "title": candidate.get("title") or "Видео",
+            "url": candidate["canonical_url"],
+            "thumbnail_url": candidate.get("thumbnail_url"),
+            "status": "queued",
+            "phase": "В очереди",
+            "progress": 0,
+            "error": None,
+            "created_at": _now(),
+            "duration": 0.0,
+            "segments": [],
+            "findings": [],
+            "timeline": [],
+            "max_duration": MAX_REVIEW_SECONDS,
+        }
+        with self._lock:
+            self._jobs[job_id] = job
+        self._executor.submit(self._run, job_id, candidate, job_dir)
+        return copy.deepcopy(job)
+
+    def get(self, job_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job:
+                return copy.deepcopy(job)
+        path = self.root / job_id / "review.json"
+        if path.exists():
+            try:
+                return json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return None
+        return None
+
+    def segment_path(self, job_id: str, filename: str) -> Path | None:
+        if not re.fullmatch(r"seg_\d{2}\.(mp4|webm|mkv)", filename):
+            return None
+        path = self.root / job_id / "segments" / filename
+        if not path.is_file() or path.stat().st_size < 1024:
+            return None
+        return path
+
+    def _update(self, job_id: str, **changes: Any) -> None:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job:
+                job.update(changes)
+
+    def _write(self, job_id: str) -> None:
+        with self._lock:
+            job = copy.deepcopy(self._jobs.get(job_id) or {})
+        if job:
+            path = self.root / job_id / "review.json"
+            path.write_text(json.dumps(job, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def _duration(self, url: str, fallback: float = 0.0) -> float:
+        command = [
+            sys.executable,
+            "-m",
+            "yt_dlp",
+            "--no-playlist",
+            "--skip-download",
+            "--no-warnings",
+            "--print",
+            "%(duration)s",
+            url,
+        ]
+        if "youtu" in url:
+            command[5:5] = ["--extractor-args", "youtube:player_client=mediaconnect"]
+        try:
+            result = _run(command, self.root, 45)
+            for line in reversed(result.stdout.splitlines()):
+                try:
+                    value = float(line.strip())
+                    if math.isfinite(value) and value > 0:
+                        return value
+                except ValueError:
+                    continue
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        return fallback
+
+    @staticmethod
+    def _plan(duration: float) -> list[tuple[float, float]]:
+        count = min(MAX_SEGMENTS, max(2, math.ceil(duration / SEGMENT_SECONDS)))
+        length = min(SEGMENT_SECONDS, duration / count)
+        step = duration / count
+        ranges: list[tuple[float, float]] = []
+        for index in range(count):
+            center = (index + 0.5) * step
+            start = max(0.0, min(duration - length, center - length / 2))
+            ranges.append((round(start, 3), round(start + length, 3)))
+        return ranges
+
+    def _download_segment(
+        self,
+        job_dir: Path,
+        url: str,
+        index: int,
+        start: float,
+        end: float,
+        timeout: int = 240,
+    ) -> Path:
+        target = job_dir / "segments" / f"seg_{index:02d}.%(ext)s"
+        command = [
+            sys.executable,
+            "-m",
+            "yt_dlp",
+            "--no-playlist",
+            "--no-progress",
+            "--newline",
+            "--retries",
+            "3",
+            "--fragment-retries",
+            "10",
+            "--download-sections",
+            f"*{start:.3f}-{end:.3f}",
+            "-f",
+            "bv*[vcodec^=avc1][height<=720]+ba/b[height<=720]",
+            "--merge-output-format",
+            "mp4",
+            "-o",
+            str(target),
+            url,
+        ]
+        if "youtu" in url:
+            command[4:4] = ["--extractor-args", "youtube:player_client=mediaconnect"]
+        result = _run(command, job_dir, timeout)
+        if result.returncode != 0:
+            message = (result.stderr or result.stdout or "").strip().splitlines()
+            raise RuntimeError(message[-1] if message else "не удалось скачать фрагмент")
+        files = sorted((job_dir / "segments").glob(f"seg_{index:02d}.*"))
+        files = [path for path in files if path.suffix in {".mp4", ".webm", ".mkv"}]
+        if not files or files[0].stat().st_size < 4096:
+            raise RuntimeError("фрагмент не создан")
+        return files[0]
+
+    def _block_scores(self, segment: Path, source_start: float) -> list[dict[str, float]]:
+        meta_name = f"{segment.stem}.blocks.txt"
+        filter_value = (
+            "blockdetect=period_min=8:period_max=32:planes=1,"
+            f"metadata=print:file={meta_name}"
+        )
+        command = [
+            self.ffmpeg,
+            "-hide_banner",
+            "-v",
+            "error",
+            "-i",
+            segment.name,
+            "-vf",
+            filter_value,
+            "-an",
+            "-f",
+            "null",
+            "-",
+        ]
+        result = _run(command, segment.parent, 180)
+        meta_path = segment.parent / meta_name
+        if result.returncode != 0 and not meta_path.exists():
+            raise RuntimeError("ffmpeg blockdetect не отработал")
+        points: list[dict[str, float]] = []
+        current_time: float | None = None
+        for line in meta_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("frame:"):
+                match = re.search(r"pts_time:([0-9.]+)", line)
+                if match:
+                    current_time = float(match.group(1))
+            elif line.startswith("lavfi.block="):
+                try:
+                    score = float(line.split("=", 1)[1])
+                except ValueError:
+                    continue
+                if current_time is not None and math.isfinite(score):
+                    points.append({"time": round(source_start + current_time, 3), "score": score})
+        meta_path.unlink(missing_ok=True)
+        return points
+
+    def _run(self, job_id: str, candidate: dict[str, Any], job_dir: Path) -> None:
+        try:
+            self._update(job_id, status="downloading", phase="Получаю длительность", progress=2)
+            fallback = float(candidate.get("duration_ms") or 0) / 1000
+            duration = self._duration(candidate["canonical_url"], fallback)
+            if duration <= 0:
+                raise RuntimeError("не удалось определить длительность видео")
+            if duration > MAX_REVIEW_SECONDS:
+                raise RuntimeError(
+                    f"Видео длиннее {MAX_REVIEW_SECONDS // 60} минут. "
+                    "Для проверки блоков нужен ролик до 5 минут."
+                )
+            if duration < 5:
+                raise RuntimeError("Видео короче 5 секунд")
+            ranges = self._plan(duration)
+            self._update(job_id, duration=round(duration, 3), progress=4, phase="Скачиваю фрагменты")
+
+            downloaded: list[tuple[int, float, float, Path]] = []
+            with ThreadPoolExecutor(max_workers=min(4, len(ranges))) as pool:
+                futures = {
+                    pool.submit(
+                        self._download_segment,
+                        job_dir,
+                        candidate["canonical_url"],
+                        index,
+                        start,
+                        end,
+                    ): (index, start, end)
+                    for index, (start, end) in enumerate(ranges, start=1)
+                }
+                for future in as_completed(futures):
+                    index, start, end = futures[future]
+                    path = future.result()
+                    downloaded.append((index, start, end, path))
+                    done = len(downloaded)
+                    self._update(
+                        job_id,
+                        progress=4 + int(62 * done / len(ranges)),
+                        phase=f"Скачано {done} из {len(ranges)}",
+                    )
+            downloaded.sort(key=lambda item: item[0])
+
+            self._update(job_id, status="analyzing", phase="Ищу блоки", progress=68)
+            segments: list[dict[str, Any]] = []
+            all_points: list[dict[str, Any]] = []
+            for index, start, end, path in downloaded:
+                points = self._block_scores(path, start)
+                scores = [point["score"] for point in points] or [0.0]
+                segments.append(
+                    {
+                        "index": index,
+                        "start": start,
+                        "end": end,
+                        "file": path.name,
+                        "url": f"/api/reviews/{job_id}/segments/{path.name}",
+                        "mean_score": round(statistics.fmean(scores), 4),
+                        "max_score": round(max(scores), 4),
+                        "points": len(points),
+                    }
+                )
+                all_points.extend(
+                    {"time": point["time"], "score": point["score"], "segment": index}
+                    for point in points
+                )
+                self._update(
+                    job_id,
+                    progress=68 + int(27 * index / len(downloaded)),
+                    phase=f"Анализ {index} из {len(downloaded)}",
+                )
+
+            values = [point["score"] for point in all_points]
+            findings: list[dict[str, Any]] = []
+            if values:
+                median = statistics.median(values)
+                threshold = max(_pct(values, 0.95), median * 1.015)
+                candidates = [point for point in all_points if point["score"] >= threshold]
+                candidates.sort(key=lambda point: point["score"], reverse=True)
+                chosen: list[dict[str, Any]] = []
+                for point in candidates:
+                    if all(abs(point["time"] - other["time"]) >= 1.0 for other in chosen):
+                        chosen.append(
+                            {
+                                "time": point["time"],
+                                "score": round(point["score"], 4),
+                                "segment": point["segment"],
+                                "level": "high" if point["score"] >= _pct(values, 0.99) else "medium",
+                            }
+                        )
+                    if len(chosen) >= 12:
+                        break
+                findings = sorted(chosen, key=lambda item: item["time"])
+            timeline = [
+                {
+                    "index": segment["index"],
+                    "start": segment["start"],
+                    "end": segment["end"],
+                    "score": segment["max_score"],
+                }
+                for segment in segments
+            ]
+            self._update(
+                job_id,
+                status="ready",
+                phase="Готово",
+                progress=100,
+                segments=segments,
+                findings=findings,
+                timeline=timeline,
+            )
+            self._write(job_id)
+        except Exception as error:  # noqa: BLE001 - job boundary must surface any failure
+            self._update(
+                job_id,
+                status="failed",
+                phase="Ошибка",
+                error=str(error),
+                progress=100,
+            )
+            self._write(job_id)

@@ -63,6 +63,10 @@ class AppConfig:
         return self.data_dir / "exports"
 
     @property
+    def reviews_dir(self) -> Path:
+        return self.data_dir / "reviews"
+
+    @property
     def db_path(self) -> Path:
         return self.db_dir / "sft-video-flow.sqlite3"
 
@@ -74,5 +78,6 @@ class AppConfig:
             self.frames_dir,
             self.logs_dir,
             self.exports_dir,
+            self.reviews_dir,
         ):
             path.mkdir(parents=True, exist_ok=True)

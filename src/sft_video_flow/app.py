@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from . import __version__
 from .config import AppConfig
 from .db import Database, seed_demo
 from .metadata import fetch_youtube_metadata, split_urls
@@ -18,6 +19,7 @@ from .repository import (
     InvalidStage,
     Repository,
 )
+from .review import ReviewManager
 from .urls import InvalidVideoURL
 
 
@@ -78,12 +80,14 @@ def create_app(config: AppConfig | dict[str, Any] | None = None) -> FastAPI:
     if cfg.demo:
         seed_demo(db)
     repo = Repository(db)
+    reviews = ReviewManager(cfg.reviews_dir)
 
     static_dir = Path(__file__).parent / "web" / "static"
-    app = FastAPI(title="КАДР (KADR)", version="0.1.0")
+    app = FastAPI(title="КАДР (KADR)", version=__version__)
     app.state.config = cfg
     app.state.db = db
     app.state.repo = repo
+    app.state.reviews = reviews
     app.mount("/assets", StaticFiles(directory=static_dir), name="assets")
 
     @app.exception_handler(CandidateConflict)
@@ -108,7 +112,7 @@ def create_app(config: AppConfig | dict[str, Any] | None = None) -> FastAPI:
 
     @app.get("/api/health")
     async def health():
-        return {"status": "ok", "version": "0.1.0", "data_dir": str(cfg.data_dir)}
+        return {"status": "ok", "version": __version__, "data_dir": str(cfg.data_dir)}
 
     @app.get("/api/candidates")
     async def list_candidates(stage: str | None = None, q: str = ""):
@@ -117,6 +121,25 @@ def create_app(config: AppConfig | dict[str, Any] | None = None) -> FastAPI:
     @app.get("/api/candidates/{candidate_id}")
     async def get_candidate(candidate_id: str):
         return repo.get_candidate(candidate_id)
+
+    @app.post("/api/candidates/{candidate_id}/review", status_code=202)
+    async def start_review(candidate_id: str):
+        candidate = repo.get_candidate(candidate_id)
+        return reviews.start(candidate)
+
+    @app.get("/api/reviews/{job_id}")
+    async def get_review(job_id: str):
+        job = reviews.get(job_id)
+        if not job:
+            return JSONResponse(status_code=404, content={"detail": "Проверка не найдена."})
+        return job
+
+    @app.get("/api/reviews/{job_id}/segments/{filename}")
+    async def get_review_segment(job_id: str, filename: str):
+        path = reviews.segment_path(job_id, filename)
+        if not path:
+            return JSONResponse(status_code=404, content={"detail": "Фрагмент не найден."})
+        return FileResponse(path, media_type="video/mp4")
 
     @app.post("/api/candidates", status_code=201)
     async def create_candidate(payload: CandidateCreate):

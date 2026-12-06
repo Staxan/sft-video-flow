@@ -17,6 +17,12 @@ def test_health(client):
     response = client.get("/api/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
+    assert response.json()["version"] == "0.1.0"
+
+
+def test_review_requires_candidate(client):
+    response = client.post("/api/candidates/missing/review")
+    assert response.status_code == 404
 
 
 def test_import_and_list_candidate(client):

@@ -19,6 +19,15 @@ const state = {
   tasks: [],
   pendingTheme: null,
   loading: false,
+  version: "0.1.0",
+  review: {
+    open: false,
+    job: null,
+    timer: null,
+    index: 0,
+    segment: null,
+    enhanced: false,
+  },
 };
 
 function esc(value) {
@@ -36,6 +45,7 @@ function icon(name, size = 15) {
     clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.2 2"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     spark: '<path d="m12 3 1.2 4.1L17 9l-3.8 1.9L12 15l-1.2-4.1L7 9l3.8-1.9L12 3Z"/><path d="m19 15 .7 2.3L22 18l-2.3.7L19 21l-.7-2.3L16 18l2.3-.7L19 15Z"/>',
+    scan: '<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M4 12h16"/>',
   };
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${paths[name] || ""}</svg>`;
 }
@@ -96,16 +106,20 @@ async function loadAll({ keepSelection = true } = {}) {
   state.loading = true;
   render();
   try {
-    const [settings, stats, candidates, tasks] = await Promise.all([
+    const [health, settings, stats, candidates, tasks] = await Promise.all([
+      api("/api/health"),
       api("/api/settings"),
       api("/api/stats"),
       api("/api/candidates"),
       api("/api/tasks"),
     ]);
+    state.version = health.version || state.version;
     state.settings = settings;
     state.stats = stats;
     state.candidates = candidates.items;
     state.tasks = tasks.items;
+    $("#version").textContent = `v${state.version}`;
+    $("#reviewVersion").textContent = `v${state.version}`;
     const preference = settings.theme || localStorage.getItem("sft-theme") || "system";
     applyTheme(preference, false);
     if (!keepSelection || !state.selectedId || !state.candidates.some((x) => x.id === state.selectedId)) {
@@ -126,6 +140,7 @@ function filteredList() {
 function rowActions(item) {
   const open = `<a class="btn icon" href="${esc(item.canonical_url)}" target="_blank" rel="noopener" title="Открыть на YouTube">${icon("external")}</a>`;
   const reject = `<button class="btn danger icon" data-action="move" data-stage="rejected" data-id="${item.id}" title="Отклонить">×</button>`;
+  const blocks = `<button class="btn icon" data-action="review" data-id="${item.id}" title="Проверить блоки">${icon("scan")}</button>`;
   if (state.tab === "new") {
     return `${open}${reject}<button class="btn primary" data-action="move" data-stage="anti" data-id="${item.id}">Дальше</button>`;
   }
@@ -134,10 +149,10 @@ function rowActions(item) {
     if (item.duplicate_status === "duplicate") {
       return `${copy}${reject}<span class="tag red">Дубль</span>`;
     }
-    return `${copy}${reject}<button class="btn danger" data-action="duplicate" data-id="${item.id}">Дубль</button><button class="btn primary" data-action="move" data-stage="done" data-id="${item.id}">Далее</button>`;
+    return `${copy}${blocks}${reject}<button class="btn danger" data-action="duplicate" data-id="${item.id}">Дубль</button><button class="btn primary" data-action="move" data-stage="done" data-id="${item.id}">Далее</button>`;
   }
   if (state.tab === "done") {
-    return `<button class="btn icon" data-action="copy" data-id="${item.id}" title="Копировать ссылку">${icon("copy")}</button>${open}`;
+    return `<button class="btn icon" data-action="copy" data-id="${item.id}" title="Копировать ссылку">${icon("copy")}</button>${blocks}${open}`;
   }
   return `${open}<button class="btn" data-action="move" data-stage="new" data-id="${item.id}">Вернуть</button>`;
 }
@@ -283,6 +298,9 @@ function inspectorHTML() {
   const rejectAction = ["new", "anti"].includes(item.stage)
     ? `<button class="btn danger" data-action="move" data-stage="rejected" data-id="${item.id}">Отклонить</button>`
     : "";
+  const blocksAction = ["anti", "done"].includes(item.stage)
+    ? `<button class="btn" data-action="review" data-id="${item.id}">${icon("scan")} Проверить блоки</button>`
+    : "";
   const channelUrl = channelHref(item);
   const channelLine = channelUrl
     ? `<a href="${esc(channelUrl)}" target="_blank" rel="noopener">${esc(item.channel_name || "Канал")}</a>`
@@ -299,7 +317,7 @@ function inspectorHTML() {
       <span class="tag blue">${esc(STAGE_LABELS[item.stage] || item.stage)}</span>
       <span class="tag ${item.duplicate_status === "new" ? "green" : item.duplicate_status === "duplicate" ? "red" : "neutral"}">${item.duplicate_status === "new" ? "Новое" : item.duplicate_status === "duplicate" ? "Дубль" : "Анти-дубль не проверен"}</span>
     </div>
-    <div class="inspect-actions">${antiAction}${rejectAction}</div>
+    <div class="inspect-actions">${antiAction}${blocksAction}${rejectAction}</div>
     ${duplicateNote}
     <div class="section-rule"></div>
     <div class="section-label">Первичные проверки</div>
@@ -360,6 +378,8 @@ function render() {
   $("#avatar").title = name;
   $("#dbChipText").textContent = state.stats.total ? `Локальная база · ${state.stats.total}` : "Локальная база";
   $("#todayChip").textContent = new Intl.DateTimeFormat("ru-RU").format(new Date());
+  $("#version").textContent = `v${state.version}`;
+  $("#reviewVersion").textContent = `v${state.version}`;
 }
 
 async function copyText(text) {
@@ -551,6 +571,217 @@ async function createTask(event) {
   }
 }
 
+function reviewClock(value) {
+  const total = Math.max(0, Number(value) || 0);
+  const minutes = Math.floor(total / 60);
+  const seconds = Math.floor(total % 60);
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
+function reviewTimeWithMs(value) {
+  const total = Math.max(0, Number(value) || 0);
+  const minutes = Math.floor(total / 60);
+  const seconds = Math.floor(total % 60);
+  const tenths = Math.floor((total % 1) * 10);
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}.${tenths}`;
+}
+
+function reviewScoreClass(score) {
+  return Number(score) >= 1.035 ? "high" : "";
+}
+
+function reviewScoreColor(score) {
+  const value = Math.max(1, Number(score) || 1);
+  const hue = Math.max(0, 58 - (value - 1) * 520);
+  return `hsl(${hue} 75% 46%)`;
+}
+
+function reviewSegmentsHTML() {
+  const segments = state.review.job?.segments || [];
+  if (!segments.length) {
+    return `<div class="review-clean">Фрагменты ещё готовятся.</div>`;
+  }
+  return segments.map((segment) => `
+    <button class="review-segment ${segment.index === state.review.index ? "active" : ""}" data-review-seg="${segment.index}" type="button">
+      <b>Фрагмент ${segment.index}</b>
+      <small><span>${reviewClock(segment.start)}–${reviewClock(segment.end)}</span><span class="review-score ${reviewScoreClass(segment.max_score)}">${Number(segment.max_score).toFixed(3)}</span></small>
+    </button>`).join("");
+}
+
+function reviewTimelineHTML() {
+  const segments = state.review.job?.segments || [];
+  return segments.map((segment) => `
+    <button data-review-seg="${segment.index}" title="Фрагмент ${segment.index}: ${reviewClock(segment.start)}–${reviewClock(segment.end)} · score ${Number(segment.max_score).toFixed(3)}"
+      class="${segment.index === state.review.index ? "active" : ""}"
+      style="background:${reviewScoreColor(segment.max_score)}"></button>`).join("");
+}
+
+function reviewFindingsHTML() {
+  const findings = state.review.job?.findings || [];
+  if (!findings.length) {
+    return `<div class="review-clean">Явных пиков blockdetect нет. Это не значит, что блоков нет: смотри фрагменты вручную.</div>`;
+  }
+  return findings.map((finding, index) => `
+    <button class="review-finding ${esc(finding.level)}" data-review-find="${index}" type="button">
+      <b>${finding.level === "high" ? "Сильный сигнал" : "Проверить зону"}</b>
+      <small><span>источник ${reviewTimeWithMs(finding.time)}</span><span class="review-score ${reviewScoreClass(finding.score)}">${Number(finding.score).toFixed(3)}</span></small>
+    </button>`).join("");
+}
+
+function renderReview() {
+  const job = state.review.job;
+  if (!job) return;
+  const ready = job.status === "ready";
+  const failed = job.status === "failed";
+  $("#reviewTitle").textContent = job.title || "Видео";
+  $("#reviewSubtitle").textContent = job.duration
+    ? `${job.segments.length} фрагментов · ${reviewClock(job.duration)} · ${job.phase}`
+    : job.phase;
+  $("#reviewStatus").textContent = failed ? "Ошибка" : ready ? "Готово" : job.phase;
+  $("#reviewProgressBar").style.width = `${job.progress || 0}%`;
+  $("#reviewSegmentCount").textContent = String(job.segments.length || 0);
+  $("#reviewFindingCount").textContent = String(job.findings.length || 0);
+  $("#reviewSegments").innerHTML = reviewSegmentsHTML();
+  $("#reviewTimeline").innerHTML = reviewTimelineHTML();
+  $("#reviewFindings").innerHTML = reviewFindingsHTML();
+  const empty = $("#reviewEmpty");
+  if (failed) {
+    empty.hidden = false;
+    empty.querySelector("b").textContent = "Не удалось подготовить фрагменты";
+    $("#reviewEmptyText").textContent = job.error || "Неизвестная ошибка.";
+  } else if (ready && job.segments.length) {
+    empty.hidden = true;
+  } else {
+    empty.hidden = false;
+    empty.querySelector("b").textContent = "Подготавливаю фрагменты";
+    $("#reviewEmptyText").textContent = job.phase || "Скачиваю отрезки и считаю blockdetect.";
+  }
+}
+
+async function pollReview(jobId) {
+  try {
+    const job = await api(`/api/reviews/${jobId}`);
+    state.review.job = job;
+    renderReview();
+    if (job.status === "ready") {
+      clearInterval(state.review.timer);
+      state.review.timer = null;
+      if (job.segments.length) selectReviewSegment(1);
+      return;
+    }
+    if (job.status === "failed") {
+      clearInterval(state.review.timer);
+      state.review.timer = null;
+    }
+  } catch (error) {
+    clearInterval(state.review.timer);
+    state.review.timer = null;
+    toast(error.message, "error");
+  }
+}
+
+async function openReview(candidateId) {
+  const candidate = state.candidates.find((item) => item.id === candidateId);
+  if (!candidate) return;
+  clearInterval(state.review.timer);
+  const video = $("#reviewVideo");
+  video.pause();
+  video.removeAttribute("src");
+  video.load();
+  state.review.open = true;
+  state.review.job = null;
+  state.review.index = 0;
+  state.review.segment = null;
+  state.review.enhanced = false;
+  $("#reviewScreen").hidden = false;
+  $("#reviewTitle").textContent = candidate.title;
+  $("#reviewSubtitle").textContent = "Подготавливаю фрагменты";
+  $("#reviewStatus").textContent = "Загрузка";
+  $("#reviewProgressBar").style.width = "0%";
+  video.poster = candidate.thumbnail_url || "";
+  $("#reviewSegments").innerHTML = "";
+  $("#reviewTimeline").innerHTML = "";
+  $("#reviewFindings").innerHTML = "";
+  $("#reviewEmpty").hidden = false;
+  $("#reviewEmpty b").textContent = "Подготавливаю фрагменты";
+  $("#reviewEmptyText").textContent = "Скачиваю 8-секундные отрезки и считаю blockdetect.";
+  $("#reviewOpenSource").onclick = () => window.open(candidate.canonical_url, "_blank", "noopener");
+  document.body.style.overflow = "hidden";
+  try {
+    const job = await api(`/api/candidates/${candidateId}/review`, { method: "POST" });
+    state.review.job = job;
+    renderReview();
+    if (job.status !== "ready" && job.status !== "failed") {
+      state.review.timer = setInterval(() => pollReview(job.id), 1000);
+    }
+    await pollReview(job.id);
+  } catch (error) {
+    state.review.job = { ...state.review.job, status: "failed", phase: "Ошибка", error: error.message, progress: 100, segments: [], findings: [] };
+    renderReview();
+  }
+}
+
+function closeReview() {
+  clearInterval(state.review.timer);
+  state.review.timer = null;
+  const video = $("#reviewVideo");
+  video.pause();
+  video.removeAttribute("src");
+  video.load();
+  $("#reviewScreen").hidden = true;
+  document.body.style.overflow = "";
+  state.review.open = false;
+}
+
+function selectReviewSegment(index, seek = 0) {
+  const job = state.review.job;
+  if (!job?.segments?.length) return;
+  const segment = job.segments.find((item) => item.index === Number(index));
+  if (!segment) return;
+  state.review.index = segment.index;
+  state.review.segment = segment;
+  const video = $("#reviewVideo");
+  const wasPlaying = !video.paused;
+  video.src = segment.url;
+  video.playbackRate = Number($("#reviewSpeed").value) || 1;
+  video.load();
+  video.onloadedmetadata = () => {
+    video.currentTime = Math.max(0, Math.min(video.duration || 0, seek > 0 ? seek : 0.05));
+    if (wasPlaying) video.play().catch(() => {});
+  };
+  renderReview();
+  updateReviewTime();
+}
+
+function updateReviewTime() {
+  const segment = state.review.segment;
+  const video = $("#reviewVideo");
+  if (!segment) return;
+  const local = Math.min(video.currentTime || 0, Number(segment.end) - Number(segment.start));
+  $("#reviewTime").textContent = `${reviewClock(local)} / ${reviewClock(Number(segment.end) - Number(segment.start))}`;
+  $("#reviewSourceTime").textContent = `источник: ${reviewTimeWithMs(Number(segment.start) + local)}`;
+}
+
+function jumpToFinding(index) {
+  const findings = state.review.job?.findings || [];
+  const finding = findings[Number(index)];
+  if (!finding) return;
+  const segment = state.review.job.segments.find((item) => item.index === finding.segment);
+  if (!segment) return;
+  selectReviewSegment(finding.segment, Math.max(0, finding.time - Number(segment.start)));
+  const video = $("#reviewVideo");
+  setTimeout(() => { video.pause(); updateReviewTime(); }, 80);
+}
+
+function stepReviewFrame(direction) {
+  const video = $("#reviewVideo");
+  if (!state.review.segment) return;
+  video.pause();
+  const frame = 1 / 25;
+  video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + direction * frame));
+  updateReviewTime();
+}
+
 // Events
 $("#list").addEventListener("click", async (event) => {
   const action = event.target.closest("[data-action]");
@@ -561,6 +792,7 @@ $("#list").addEventListener("click", async (event) => {
     const id = action.dataset.id;
     if (action.dataset.action === "copy") return copyCandidate(id);
     if (action.dataset.action === "move") return moveCandidate(id, action.dataset.stage);
+    if (action.dataset.action === "review") return openReview(id);
     if (action.dataset.action === "duplicate") return setDuplicate(id, "duplicate");
     if (action.dataset.action === "dupe-new") return setDuplicate(id, "new");
   }
@@ -576,8 +808,10 @@ $("#list").addEventListener("keydown", (event) => {
   }
 });
 $("#inspector").addEventListener("click", (event) => {
-  const action = event.target.closest('[data-action="copy"]');
-  if (action) copyCandidate(action.dataset.id);
+  const action = event.target.closest("[data-action]");
+  if (!action) return;
+  if (action.dataset.action === "copy") copyCandidate(action.dataset.id);
+  if (action.dataset.action === "review") openReview(action.dataset.id);
 });
 $$(".tab").forEach((tab) => tab.addEventListener("click", () => selectTab(tab.dataset.tab)));
 $$(".rail-btn[data-view]").forEach((button) => button.addEventListener("click", () => {
@@ -616,7 +850,60 @@ $("#themeToggle").addEventListener("click", async () => {
 $("#newTaskBtn").addEventListener("click", () => openModal("taskModal"));
 $("#taskForm").addEventListener("submit", createTask);
 $$("[data-close]").forEach((element) => element.addEventListener("click", () => closeModal(element.dataset.close)));
+
+$("#reviewClose").addEventListener("click", closeReview);
+$("#reviewSegments").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-review-seg]");
+  if (button) selectReviewSegment(button.dataset.reviewSeg);
+});
+$("#reviewTimeline").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-review-seg]");
+  if (button) selectReviewSegment(button.dataset.reviewSeg);
+});
+$("#reviewFindings").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-review-find]");
+  if (button) jumpToFinding(button.dataset.reviewFind);
+});
+$("#reviewPrev").addEventListener("click", () => selectReviewSegment(Math.max(1, state.review.index - 1)));
+$("#reviewNext").addEventListener("click", () => {
+  const total = state.review.job?.segments?.length || 1;
+  selectReviewSegment(Math.min(total, state.review.index + 1));
+});
+$("#reviewPlay").addEventListener("click", async () => {
+  const video = $("#reviewVideo");
+  if (!state.review.segment) return;
+  if (video.paused) await video.play().catch(() => {});
+  else video.pause();
+});
+$("#reviewSpeed").addEventListener("change", (event) => {
+  $("#reviewVideo").playbackRate = Number(event.target.value) || 1;
+});
+$("#reviewStepBack").addEventListener("click", () => stepReviewFrame(-1));
+$("#reviewStepForward").addEventListener("click", () => stepReviewFrame(1));
+$("#reviewEnhance").addEventListener("click", () => {
+  state.review.enhanced = !state.review.enhanced;
+  const video = $("#reviewVideo");
+  video.style.filter = state.review.enhanced
+    ? "contrast(1.45) brightness(1.08) saturate(1.08)"
+    : "none";
+  $("#reviewEnhance").classList.toggle("active", state.review.enhanced);
+});
+$("#reviewVideo").addEventListener("timeupdate", updateReviewTime);
+$("#reviewVideo").addEventListener("play", () => { $("#reviewPlay").textContent = "Ⅱ"; });
+$("#reviewVideo").addEventListener("pause", () => { $("#reviewPlay").textContent = "▶"; });
+$("#reviewVideo").addEventListener("ended", () => {
+  const total = state.review.job?.segments?.length || 0;
+  if (state.review.index < total) selectReviewSegment(state.review.index + 1);
+});
 document.addEventListener("keydown", (event) => {
+  if (state.review.open) {
+    if (event.key === "Escape") return closeReview();
+    if (event.code === "Space" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) {
+      event.preventDefault();
+      $("#reviewPlay").click();
+      return;
+    }
+  }
   if (event.key === "Escape") $$(".modal.open").forEach((modal) => modal.classList.remove("open"));
   if (event.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) {
     event.preventDefault();

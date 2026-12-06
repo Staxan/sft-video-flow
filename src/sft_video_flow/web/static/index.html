@@ -21,7 +21,10 @@
 <body>
 <div class="app" id="app">
   <aside class="rail" aria-label="Основная навигация">
-    <div class="brand" title="КАДР">К</div>
+    <div class="brand-wrap">
+      <div class="brand" title="КАДР">К</div>
+      <span class="version" id="version">v0.1.0</span>
+    </div>
     <button class="rail-btn active" data-view="pipeline" aria-label="Пайплайн">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h10M4 18h7"/><circle cx="19" cy="12" r="2" fill="currentColor" stroke="none"/><circle cx="15" cy="18" r="2" fill="currentColor" stroke="none"/></svg>
       <span class="tip">Пайплайн</span>
@@ -105,6 +108,57 @@
     <div class="inspector-inner" id="inspector"></div>
   </aside>
 </div>
+
+<section class="review-screen" id="reviewScreen" hidden aria-label="Проверка блоков">
+  <header class="review-top">
+    <button class="btn icon" id="reviewClose" title="Закрыть проверку">←</button>
+    <div class="review-heading">
+      <div class="review-eyebrow">ПРОВЕРКА БЛОКОВ / <span id="reviewVersion">v0.1.0</span></div>
+      <h2 id="reviewTitle">Видео</h2>
+      <p id="reviewSubtitle">Подготовка фрагментов</p>
+    </div>
+    <div class="review-top-actions">
+      <span class="review-status" id="reviewStatus">Загрузка</span>
+      <button class="btn" id="reviewOpenSource">YouTube</button>
+    </div>
+  </header>
+  <div class="review-progress"><i id="reviewProgressBar"></i></div>
+  <div class="review-layout">
+    <aside class="review-panel review-segments-panel">
+      <div class="review-panel-head">Фрагменты <span id="reviewSegmentCount">0</span></div>
+      <div class="review-segments" id="reviewSegments"></div>
+    </aside>
+    <main class="review-player">
+      <div class="review-video-shell" id="reviewVideoShell">
+        <video id="reviewVideo" playsinline preload="metadata"></video>
+        <canvas id="reviewOverlay"></canvas>
+        <div class="review-empty" id="reviewEmpty">
+          <b>Подготавливаю фрагменты</b>
+          <span id="reviewEmptyText">Скачиваю 8-секундные отрезки и считаю blockdetect.</span>
+        </div>
+      </div>
+      <div class="review-controls">
+        <button class="btn icon" id="reviewPrev" title="Предыдущий фрагмент">‹</button>
+        <button class="btn icon" id="reviewPlay" title="Играть / пауза">▶</button>
+        <button class="btn icon" id="reviewNext" title="Следующий фрагмент">›</button>
+        <select id="reviewSpeed" aria-label="Скорость">
+          <option value="0.25">0,25x</option>
+          <option value="0.5">0,5x</option>
+          <option value="1">1x</option>
+        </select>
+        <button class="btn" id="reviewStepBack" title="Кадр назад">−1 кадр</button>
+        <button class="btn" id="reviewStepForward" title="Кадр вперёд">+1 кадр</button>
+        <button class="btn" id="reviewEnhance" title="Усилить контраст и тени">Усилить</button>
+      </div>
+      <div class="review-timeline" id="reviewTimeline"></div>
+      <div class="review-time-row"><span id="reviewTime">00:00 / 00:08</span><span id="reviewSourceTime">источник: 00:00</span></div>
+    </main>
+    <aside class="review-panel review-findings-panel">
+      <div class="review-panel-head">Подозрительные зоны <span id="reviewFindingCount">0</span></div>
+      <div class="review-findings" id="reviewFindings"></div>
+    </aside>
+  </div>
+</section>
 
 <div class="modal" id="importModal" role="dialog" aria-modal="true" aria-labelledby="importHeading">
   <div class="modal-backdrop" data-close="importModal"></div>
