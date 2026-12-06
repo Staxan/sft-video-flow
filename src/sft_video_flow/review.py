@@ -188,8 +188,6 @@ class ReviewManager:
             str(target),
             url,
         ]
-        if "youtu" in url:
-            command[4:4] = ["--extractor-args", "youtube:player_client=mediaconnect"]
         result = _run(command, job_dir, timeout)
         if result.returncode != 0:
             message = (result.stderr or result.stdout or "").strip().splitlines()
