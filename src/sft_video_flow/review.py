@@ -19,6 +19,8 @@ from typing import Any
 MAX_REVIEW_SECONDS = 300
 SEGMENT_SECONDS = 8.0
 MAX_SEGMENTS = 12
+GRID_COLS = 4
+GRID_ROWS = 3
 
 
 def _now() -> str:
@@ -56,6 +58,7 @@ class ReviewManager:
         self.root = root
         self.root.mkdir(parents=True, exist_ok=True)
         self.ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+        self.ffprobe = shutil.which("ffprobe") or "ffprobe"
         self._jobs: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
         self._on_complete = on_complete
@@ -252,6 +255,114 @@ class ReviewManager:
         meta_path.unlink(missing_ok=True)
         return points
 
+    def _segment_size(self, segment: Path) -> tuple[int, int]:
+        probe = [
+            self.ffprobe,
+            "-hide_banner",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height",
+            "-of",
+            "csv=p=0",
+            str(segment),
+        ]
+        result = _run(probe, segment.parent, 20)
+        try:
+            source_w, source_h = (int(part) for part in result.stdout.strip().split(",")[:2])
+            return source_w, source_h
+        except (TypeError, ValueError):
+            return 0, 0
+
+    def _cell_score(self, segment: Path, row: int, col: int, source_w: int, source_h: int) -> float:
+        """Mean blockdetect score for one grid cell of a segment."""
+        if source_w <= 0 or source_h <= 0:
+            return 0.0
+        cell_w = max(2, (source_w // GRID_COLS) // 2 * 2)
+        cell_h = max(2, (source_h // GRID_ROWS) // 2 * 2)
+        meta = segment.parent / f"cell_{row}_{col}.txt"
+        filter_value = (
+            f"crop={cell_w}:{cell_h}:{col * cell_w}:{row * cell_h},"
+            "blockdetect=period_min=8:period_max=32:planes=1,"
+            f"metadata=print:file={meta.name}"
+        )
+        command = [
+            self.ffmpeg,
+            "-hide_banner",
+            "-v",
+            "error",
+            "-i",
+            str(segment),
+            "-vf",
+            filter_value,
+            "-f",
+            "null",
+            "-",
+        ]
+        _run(command, segment.parent, 60)
+        if not meta.exists():
+            return 0.0
+        scores: list[float] = []
+        for line in meta.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("lavfi.block="):
+                try:
+                    scores.append(float(line.split("=", 1)[1]))
+                except ValueError:
+                    pass
+        meta.unlink(missing_ok=True)
+        return statistics.fmean(scores) if scores else 0.0
+
+    def _boxes_for_segment(self, segment: Path) -> list[dict[str, float]]:
+        source_w, source_h = self._segment_size(segment)
+        cells: list[tuple[int, int, float]] = []
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            futures = {
+                pool.submit(self._cell_score, segment, row, col, source_w, source_h): (row, col)
+                for row in range(GRID_ROWS)
+                for col in range(GRID_COLS)
+            }
+            for future in as_completed(futures):
+                row, col = futures[future]
+                cells.append((row, col, future.result()))
+        scores = [score for _, _, score in cells]
+        if not scores:
+            return []
+        median = statistics.median(scores)
+        threshold = max(1.01, median * 1.06)
+        hot = {(row, col, score) for row, col, score in cells if score >= threshold}
+        if not hot:
+            return []
+        # Keep only the strongest cells so the picture does not turn into a grid.
+        hot = set(sorted(hot, key=lambda item: item[2], reverse=True)[:8])
+        boxes: list[dict[str, float]] = []
+        for row in range(GRID_ROWS):
+            columns = sorted(col for r, col, _ in hot if r == row)
+            if not columns:
+                continue
+            start = columns[0]
+            previous = columns[0]
+            for col in columns[1:] + [None]:
+                if col is not None and col == previous + 1:
+                    previous = col
+                    continue
+                row_scores = [score for r, c, score in hot if r == row and start <= c <= previous]
+                boxes.append(
+                    {
+                        "x": round(start / GRID_COLS, 4),
+                        "y": round(row / GRID_ROWS, 4),
+                        "w": round((previous - start + 1) / GRID_COLS, 4),
+                        "h": round(1 / GRID_ROWS, 4),
+                        "score": round(max(row_scores), 4),
+                    }
+                )
+                if col is not None:
+                    start = col
+                    previous = col
+        boxes.sort(key=lambda item: item["score"], reverse=True)
+        return boxes[:5]
+
     def _run(self, job_id: str, candidate: dict[str, Any], job_dir: Path) -> None:
         def note(message: str) -> None:
             try:
@@ -311,6 +422,7 @@ class ReviewManager:
             all_points: list[dict[str, Any]] = []
             for index, start, end, path in downloaded:
                 points = self._block_scores(path, start)
+                boxes = self._boxes_for_segment(path)
                 scores = [point["score"] for point in points] or [0.0]
                 segments.append(
                     {
@@ -322,6 +434,7 @@ class ReviewManager:
                         "mean_score": round(statistics.fmean(scores), 4),
                         "max_score": round(max(scores), 4),
                         "points": len(points),
+                        "boxes": boxes,
                     }
                 )
                 all_points.extend(

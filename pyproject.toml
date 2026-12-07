@@ -1,6 +1,6 @@
 [project]
 name = "sft-video-flow"
-version = "0.2.0"
+version = "0.3.0"
 description = "КАДР: local-first SFT video search, queue, duplicate-check and artifact review workflow."
 readme = "README.md"
 requires-python = ">=3.11"

@@ -23,7 +23,7 @@ const state = {
   tasks: [],
   pendingTheme: null,
   loading: false,
-  version: "0.2.0",
+  version: "0.3.0",
   review: {
     open: false,
     job: null,
@@ -820,10 +820,46 @@ function selectReviewSegment(index, seek = 0) {
   video.load();
   video.onloadedmetadata = () => {
     video.currentTime = Math.max(0, Math.min(video.duration || 0, seek > 0 ? seek : 0.05));
+    renderBoxes();
     if (wasPlaying) video.play().catch(() => {});
   };
   renderReview();
   updateReviewTime();
+}
+
+function renderBoxes() {
+  const video = $("#reviewVideo");
+  const canvas = $("#reviewOverlay");
+  if (!video || !canvas) return;
+  const rect = video.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.max(1, Math.round(rect.width * dpr));
+  canvas.height = Math.max(1, Math.round(rect.height * dpr));
+  canvas.style.width = `${rect.width}px`;
+  canvas.style.height = `${rect.height}px`;
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, rect.width, rect.height);
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  const boxes = state.review.segment?.boxes || [];
+  if (!vw || !vh || !boxes.length) return;
+  const scale = Math.min(rect.width / vw, rect.height / vh);
+  const dw = vw * scale;
+  const dh = vh * scale;
+  const ox = (rect.width - dw) / 2;
+  const oy = (rect.height - dh) / 2;
+  for (const box of boxes) {
+    const x = ox + box.x * dw;
+    const y = oy + box.y * dh;
+    const w = box.w * dw;
+    const h = box.h * dh;
+    ctx.fillStyle = "rgba(255, 82, 92, .12)";
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = "rgba(255, 82, 92, .95)";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
+  }
 }
 
 function updateReviewTime() {
@@ -983,7 +1019,9 @@ $("#reviewEnhance").addEventListener("click", () => {
     : "none";
   $("#reviewEnhance").classList.toggle("active", state.review.enhanced);
 });
-$("#reviewVideo").addEventListener("timeupdate", updateReviewTime);
+$("#reviewVideo").addEventListener("timeupdate", () => { updateReviewTime(); renderBoxes(); });
+$("#reviewVideo").addEventListener("loadedmetadata", renderBoxes);
+window.addEventListener("resize", renderBoxes);
 $("#reviewVideo").addEventListener("play", () => { $("#reviewPlay").textContent = "Ⅱ"; });
 $("#reviewVideo").addEventListener("pause", () => { $("#reviewPlay").textContent = "▶"; });
 $("#reviewVideo").addEventListener("ended", () => {
