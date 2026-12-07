@@ -236,7 +236,7 @@
 
   .btn {
     height: 33px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--line-strong);
-    background: var(--surface); color: #394553; font-size: 12px; font-weight: 650;
+    background: var(--surface); color: #394553; font-size: 12px; font-weight: 650; white-space: nowrap;
     display: inline-flex; align-items: center; justify-content: center; gap: 5px;
     transition: .14s background, .14s border-color, .14s color;
   }
@@ -276,8 +276,8 @@
   .inspect-title { display: block; margin: 15px 0 7px; font-size: 18px; line-height: 1.28; letter-spacing: -.02em; color: var(--ink); text-decoration: none; }
   .inspect-title:hover { text-decoration: underline; }
   .inspect-sub { color: var(--muted); font-size: 12px; line-height: 1.55; }
-  .inspect-actions { display: flex; gap: 7px; margin: 16px 0 21px; }
-  .inspect-actions .btn { flex: 1; }
+  .inspect-actions { display: flex; gap: 7px; margin: 16px 0 21px; flex-wrap: wrap; }
+  .inspect-actions .btn { flex: 1 1 calc(50% - 4px); white-space: nowrap; justify-content: center; }
 
   .section-rule { height: 1px; background: var(--line); margin: 20px 0; }
   .section-label { display: flex; justify-content: space-between; align-items: center; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); font-weight: 750; margin-bottom: 11px; }

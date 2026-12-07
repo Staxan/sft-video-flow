@@ -214,7 +214,7 @@ function rowHTML(item) {
         <div class="row-meta">
           <span>${esc(item.category)}</span><span class="sep"></span><span>${esc(item.duration)}</span>
           ${item.resolution_label ? `<span class="sep"></span><span>${esc(item.resolution_label)}</span>` : ""}
-          ${added ? `<span class="sep"></span><span>${added}</span>` : ""}
+          ${added ? `<span class="sep"></span><span>в ${added}</span>` : ""}
           ${blocksBadge(item)}
           ${flags.map((flag) => `<span class="tag ${tagClass(flag)}">${esc(flag)}</span>`).join("")}
         </div>
