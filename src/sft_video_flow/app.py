@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -129,7 +129,7 @@ def create_app(config: AppConfig | dict[str, Any] | None = None) -> FastAPI:
         try:
             zone = ZoneInfo(settings.get("timezone", "Europe/Moscow"))
         except (KeyError, ValueError):
-            zone = ZoneInfo("Europe/Moscow")
+            zone = timezone(timedelta(hours=3))
         now = datetime.now(zone)
         if period == "today":
             since = now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC).isoformat()
