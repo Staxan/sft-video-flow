@@ -22,12 +22,12 @@ class InvalidStage(ValueError):
     pass
 
 
-STAGES = {"new", "anti", "done", "rejected"}
+STAGES = {"new", "done", "rejected"}
+STAGE_LABELS = {"new": "Новые", "done": "Готово", "rejected": "Отклонено"}
 ALLOWED_TRANSITIONS = {
-    ("new", "anti"),
+    ("new", "done"),
     ("new", "rejected"),
-    ("anti", "done"),
-    ("anti", "rejected"),
+    ("done", "new"),
     ("done", "rejected"),
     ("rejected", "new"),
 }
@@ -40,6 +40,15 @@ def duration_label(ms: int | None) -> str:
     minutes, seconds = divmod(total, 60)
     hours, minutes = divmod(minutes, 60)
     return f"{hours}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes}:{seconds:02d}"
+
+
+def _format_timecode(seconds: Any) -> str:
+    try:
+        total = int(float(seconds or 0))
+    except (TypeError, ValueError):
+        total = 0
+    minutes, secs = divmod(max(0, total), 60)
+    return f"{minutes:02d}:{secs:02d}"
 
 
 def _decode_list(value: str | None) -> list[Any]:
@@ -67,7 +76,14 @@ class Repository:
         self.db = db
 
     # Candidates ---------------------------------------------------------
-    def list_candidates(self, stage: str | None = None, query: str = "") -> list[dict[str, Any]]:
+    def list_candidates(
+        self,
+        stage: str | None = None,
+        query: str = "",
+        since: str | None = None,
+        page: int = 1,
+        page_size: int = 50,
+    ) -> dict[str, Any]:
         where = []
         params: list[Any] = []
         if stage:
@@ -79,12 +95,30 @@ class Repository:
             where.append("(title LIKE ? OR channel_name LIKE ? OR canonical_url LIKE ?)")
             needle = f"%{query.strip()}%"
             params.extend([needle, needle, needle])
-        sql = "SELECT * FROM candidates"
-        if where:
-            sql += " WHERE " + " AND ".join(where)
-        sql += " ORDER BY created_at DESC, rowid DESC"
+        if since:
+            date_column = "created_at" if stage in {None, "new"} else "COALESCE(stage_changed_at, updated_at, created_at)"
+            where.append(f"{date_column} >= ?")
+            params.append(since)
+        where_sql = (" WHERE " + " AND ".join(where)) if where else ""
+        size = max(1, min(50, int(page_size or 50)))
         with self.db.connect() as conn:
-            return [row_to_candidate(row) for row in conn.execute(sql, params).fetchall()]
+            total = conn.execute(
+                f"SELECT COUNT(*) AS n FROM candidates{where_sql}", params
+            ).fetchone()["n"]
+            pages = max(1, (total + size - 1) // size)
+            current = max(1, min(int(page or 1), pages))
+            order_column = "created_at" if stage in {None, "new"} else "COALESCE(stage_changed_at, updated_at, created_at)"
+            rows = conn.execute(
+                f"SELECT * FROM candidates{where_sql} ORDER BY {order_column} DESC, rowid DESC LIMIT ? OFFSET ?",
+                [*params, size, (current - 1) * size],
+            ).fetchall()
+            return {
+                "items": [row_to_candidate(row) for row in rows],
+                "total": total,
+                "page": current,
+                "pages": pages,
+                "page_size": size,
+            }
 
     def get_candidate(self, candidate_id: str) -> dict[str, Any]:
         with self.db.connect() as conn:
@@ -92,6 +126,74 @@ class Repository:
             if not row:
                 raise CandidateNotFound(candidate_id)
             return row_to_candidate(row)
+
+    def candidates_missing_metadata(self, limit: int = 100) -> list[dict[str, str]]:
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                """SELECT id, canonical_url FROM candidates
+                   WHERE resolution_label IS NULL OR channel_id IS NULL OR duration_ms IS NULL
+                   ORDER BY created_at DESC LIMIT ?""",
+                (max(1, min(500, limit)),),
+            ).fetchall()
+            return [{"id": row["id"], "url": row["canonical_url"]} for row in rows]
+
+    def update_metadata(self, candidate_id: str, metadata: Any) -> dict[str, Any]:
+        with self.db.connect() as conn:
+            row = conn.execute("SELECT * FROM candidates WHERE id = ?", (candidate_id,)).fetchone()
+            if not row:
+                raise CandidateNotFound(candidate_id)
+            now = utc_now()
+            conn.execute(
+                """UPDATE candidates SET
+                   title = COALESCE(?, title),
+                   channel_name = COALESCE(?, channel_name),
+                   channel_id = COALESCE(?, channel_id),
+                   channel_url = COALESCE(?, channel_url),
+                   duration_ms = COALESCE(?, duration_ms),
+                   width = COALESCE(?, width),
+                   height = COALESCE(?, height),
+                   resolution_label = COALESCE(?, resolution_label),
+                   updated_at = ?
+                   WHERE id = ?""",
+                (
+                    metadata.title,
+                    metadata.channel_name,
+                    metadata.channel_id,
+                    metadata.channel_url,
+                    metadata.duration_ms,
+                    metadata.width,
+                    metadata.height,
+                    metadata.resolution_label,
+                    now,
+                    candidate_id,
+                ),
+            )
+            updated = conn.execute("SELECT * FROM candidates WHERE id = ?", (candidate_id,)).fetchone()
+            return row_to_candidate(updated)
+
+    def save_review(self, candidate_id: str, job: dict[str, Any]) -> None:
+        findings = job.get("findings") or []
+        report = {
+            "findings": [
+                {
+                    "title": "Подозрительная зона",
+                    "time": _format_timecode(item.get("time")),
+                    "text": f"blockdetect score {item.get('score')}",
+                    "score": item.get("score"),
+                    "segment": item.get("segment"),
+                }
+                for item in findings
+            ],
+            "segments": job.get("segments") or [],
+            "duration": job.get("duration"),
+            "reviewed_at": utc_now(),
+        }
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE candidates SET analysis_status = 'done', report_json = ?, updated_at = ? WHERE id = ?",
+                (json.dumps(report, ensure_ascii=False), utc_now(), candidate_id),
+            )
+            audit(conn, "candidate", candidate_id, "review_completed", {"findings": len(findings)})
 
     def create_candidate(
         self,
@@ -102,6 +204,10 @@ class Repository:
         channel_id: str | None = None,
         channel_url: str | None = None,
         note: str | None = None,
+        duration_ms: int | None = None,
+        width: int | None = None,
+        height: int | None = None,
+        resolution_label: str | None = None,
     ) -> dict[str, Any]:
         normalized = normalize_video_url(url)
         now = utc_now()
@@ -111,18 +217,25 @@ class Repository:
         flags: list[str] = []
         with self.db.connect() as conn:
             exists = conn.execute(
-                "SELECT id FROM candidates WHERE canonical_url = ?",
+                "SELECT stage, stage_changed_at, created_at FROM candidates WHERE canonical_url = ?",
                 (normalized.url,),
             ).fetchone()
             if exists:
-                raise CandidateConflict("Эта ссылка уже есть в очереди.")
+                stage_label = STAGE_LABELS.get(exists["stage"], exists["stage"])
+                moved_raw = exists["stage_changed_at"] or exists["created_at"] or ""
+                try:
+                    moved = datetime.fromisoformat(moved_raw).strftime("%d.%m.%Y")
+                except ValueError:
+                    moved = moved_raw[:10]
+                raise CandidateConflict(f"Уже в базе: {stage_label}, {moved}.")
             conn.execute(
                 """INSERT INTO candidates(
                    id, canonical_url, provider, provider_video_id, title,
                    channel_id, channel_name, channel_url, thumbnail_url, category, stage,
+                   duration_ms, width, height, resolution_label,
                    duplicate_status, analysis_status, flags_json, checks_json,
-                   note, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', 'unchecked', 'not_started', ?, ?, ?, ?, ?)""",
+                   note, created_at, updated_at, stage_changed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, ?, 'unchecked', 'not_started', ?, ?, ?, ?, ?, ?)""",
                 (
                     candidate_id,
                     normalized.url,
@@ -134,9 +247,14 @@ class Repository:
                     channel_url,
                     normalized.thumbnail_url,
                     category.strip() or "Без категории",
+                    duration_ms,
+                    width,
+                    height,
+                    resolution_label,
                     json.dumps(flags, ensure_ascii=False),
                     json.dumps(checks, ensure_ascii=False),
                     note,
+                    now,
                     now,
                     now,
                 ),
@@ -158,8 +276,8 @@ class Repository:
             now = utc_now()
             date_done = datetime.now().strftime("%d.%m.%Y") if target == "done" else row["date_done"]
             conn.execute(
-                "UPDATE candidates SET stage = ?, date_done = ?, updated_at = ? WHERE id = ?",
-                (target, date_done, now, candidate_id),
+                "UPDATE candidates SET stage = ?, date_done = ?, stage_changed_at = ?, updated_at = ? WHERE id = ?",
+                (target, date_done, now, now, candidate_id),
             )
             audit(conn, "candidate", candidate_id, "stage_changed", {"from": current, "to": target})
             updated = conn.execute("SELECT * FROM candidates WHERE id = ?", (candidate_id,)).fetchone()
@@ -179,8 +297,8 @@ class Repository:
             )
             if status == "duplicate":
                 conn.execute(
-                    "UPDATE candidates SET stage = 'rejected', note = ?, updated_at = ? WHERE id = ?",
-                    ("Ссылка уже есть в базе анти-дубля.", now, candidate_id),
+                    "UPDATE candidates SET stage = 'rejected', stage_changed_at = ?, note = ?, updated_at = ? WHERE id = ?",
+                    (now, "Ссылка уже есть в базе анти-дубля.", now, candidate_id),
                 )
             audit(conn, "candidate", candidate_id, "duplicate_status", {"status": status})
             updated = conn.execute("SELECT * FROM candidates WHERE id = ?", (candidate_id,)).fetchone()

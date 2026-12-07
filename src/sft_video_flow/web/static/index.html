@@ -23,7 +23,7 @@
   <aside class="rail" aria-label="Основная навигация">
     <div class="brand-wrap">
       <div class="brand" title="КАДР">К</div>
-      <span class="version" id="version">v0.1.1</span>
+      <span class="version" id="version">v0.2.0</span>
     </div>
     <button class="rail-btn active" data-view="pipeline" aria-label="Пайплайн">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h10M4 18h7"/><circle cx="19" cy="12" r="2" fill="currentColor" stroke="none"/><circle cx="15" cy="18" r="2" fill="currentColor" stroke="none"/></svg>
@@ -65,10 +65,19 @@
       <section id="pipelineView">
         <nav class="tabs" aria-label="Этапы">
           <button class="tab active" data-tab="new">Новые <span class="count" id="count-new">0</span></button>
-          <button class="tab" data-tab="anti">Анти-дубль <span class="count" id="count-anti">0</span></button>
           <button class="tab" data-tab="done">Готово <span class="count" id="count-done">0</span></button>
           <button class="tab" data-tab="rejected">Отклонено <span class="count" id="count-rejected">0</span></button>
         </nav>
+
+        <div class="filter-bar">
+          <div class="period-filter" role="group" aria-label="Период">
+            <button class="period-chip" data-period="today">Сегодня</button>
+            <button class="period-chip" data-period="week">7 дней</button>
+            <button class="period-chip" data-period="month">30 дней</button>
+            <button class="period-chip active" data-period="all">Все</button>
+          </div>
+          <div class="page-note" id="pageNote"></div>
+        </div>
 
         <div class="toolbar">
           <label class="search" aria-label="Поиск по ссылкам">
@@ -85,9 +94,10 @@
         </div>
 
         <div class="list-head" id="listHead">
-          <div>Видео</div><div>Канал</div><div>Качество</div><div style="text-align:right">Действие</div>
+          <div>Видео</div><div>Канал</div><div>Качество</div><div style="text-align:right">Действия</div>
         </div>
         <div id="list"><div class="empty"><b>Загрузка очереди</b>Подключаюсь к локальной базе.</div></div>
+        <nav class="pagination" id="pagination" aria-label="Страницы" hidden></nav>
       </section>
 
       <section id="tasksView" hidden>
@@ -113,12 +123,13 @@
   <header class="review-top">
     <button class="btn icon" id="reviewClose" title="Закрыть проверку">←</button>
     <div class="review-heading">
-      <div class="review-eyebrow">ПРОВЕРКА БЛОКОВ / <span id="reviewVersion">v0.1.1</span></div>
+      <div class="review-eyebrow">ПРОВЕРКА БЛОКОВ / <span id="reviewVersion">v0.2.0</span></div>
       <h2 id="reviewTitle">Видео</h2>
       <p id="reviewSubtitle">Подготовка фрагментов</p>
     </div>
     <div class="review-top-actions">
       <span class="review-status" id="reviewStatus">Загрузка</span>
+      <button class="btn" id="reviewCopy">Копировать</button>
       <button class="btn" id="reviewOpenSource">YouTube</button>
     </div>
   </header>

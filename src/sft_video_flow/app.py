@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -80,7 +82,7 @@ def create_app(config: AppConfig | dict[str, Any] | None = None) -> FastAPI:
     if cfg.demo:
         seed_demo(db)
     repo = Repository(db)
-    reviews = ReviewManager(cfg.reviews_dir)
+    reviews = ReviewManager(cfg.reviews_dir, on_complete=repo.save_review)
 
     static_dir = Path(__file__).parent / "web" / "static"
     app = FastAPI(title="КАДР (KADR)", version=__version__)
@@ -115,8 +117,52 @@ def create_app(config: AppConfig | dict[str, Any] | None = None) -> FastAPI:
         return {"status": "ok", "version": __version__, "data_dir": str(cfg.data_dir)}
 
     @app.get("/api/candidates")
-    async def list_candidates(stage: str | None = None, q: str = ""):
-        return {"items": repo.list_candidates(stage=stage, query=q)}
+    async def list_candidates(
+        stage: str | None = None,
+        q: str = "",
+        period: str = "all",
+        page: int = 1,
+        page_size: int = 50,
+    ):
+        since = None
+        settings = repo.get_settings()
+        try:
+            zone = ZoneInfo(settings.get("timezone", "Europe/Moscow"))
+        except (KeyError, ValueError):
+            zone = ZoneInfo("Europe/Moscow")
+        now = datetime.now(zone)
+        if period == "today":
+            since = now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC).isoformat()
+        elif period == "week":
+            since = (now - timedelta(days=7)).astimezone(UTC).isoformat()
+        elif period == "month":
+            since = (now - timedelta(days=30)).astimezone(UTC).isoformat()
+        result = repo.list_candidates(
+            stage=stage,
+            query=q,
+            since=since,
+            page=page,
+            page_size=page_size,
+        )
+        result["counts"] = repo.stats()["counts"]
+        return result
+
+    @app.post("/api/candidates/refresh-metadata")
+    async def refresh_metadata(limit: int = 100):
+        rows = repo.candidates_missing_metadata(limit)
+        if not rows:
+            return {"updated": 0, "failed": 0, "total": 0}
+        with ThreadPoolExecutor(max_workers=min(6, len(rows))) as pool:
+            metadata_list = list(pool.map(lambda row: fetch_youtube_metadata(row["url"]), rows))
+        updated = 0
+        failed = 0
+        for row, metadata in zip(rows, metadata_list, strict=True):
+            if not metadata.title and not metadata.channel_id and not metadata.duration_ms:
+                failed += 1
+                continue
+            repo.update_metadata(row["id"], metadata)
+            updated += 1
+        return {"updated": updated, "failed": failed, "total": len(rows)}
 
     @app.get("/api/candidates/{candidate_id}")
     async def get_candidate(candidate_id: str):
@@ -153,6 +199,10 @@ def create_app(config: AppConfig | dict[str, Any] | None = None) -> FastAPI:
             channel_name=payload.channel_name or (metadata.channel_name if metadata else None),
             channel_id=metadata.channel_id if metadata else None,
             channel_url=metadata.channel_url if metadata else None,
+            duration_ms=metadata.duration_ms if metadata else None,
+            width=metadata.width if metadata else None,
+            height=metadata.height if metadata else None,
+            resolution_label=metadata.resolution_label if metadata else None,
             note=payload.note,
         )
 
@@ -182,6 +232,10 @@ def create_app(config: AppConfig | dict[str, Any] | None = None) -> FastAPI:
                         channel_name=metadata.channel_name if metadata else None,
                         channel_id=metadata.channel_id if metadata else None,
                         channel_url=metadata.channel_url if metadata else None,
+                        duration_ms=metadata.duration_ms if metadata else None,
+                        width=metadata.width if metadata else None,
+                        height=metadata.height if metadata else None,
+                        resolution_label=metadata.resolution_label if metadata else None,
                         note=payload.note,
                     )
                 )

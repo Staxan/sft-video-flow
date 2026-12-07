@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS candidates (
   note TEXT,
   source_task_id TEXT,
   date_done TEXT,
+  stage_changed_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -138,8 +139,17 @@ class Database:
             }
             if "channel_url" not in columns:
                 conn.execute("ALTER TABLE candidates ADD COLUMN channel_url TEXT")
-            # The separate manual-review tab was removed; keep its items as ready.
+            if "stage_changed_at" not in columns:
+                conn.execute("ALTER TABLE candidates ADD COLUMN stage_changed_at TEXT")
+                conn.execute(
+                    "UPDATE candidates SET stage_changed_at = COALESCE(date_done, updated_at, created_at)"
+                )
+            # The separate anti-duplicate and manual-review tabs were removed.
+            conn.execute("UPDATE candidates SET stage = 'new' WHERE stage = 'anti'")
             conn.execute("UPDATE candidates SET stage = 'done' WHERE stage = 'verify'")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_candidates_stage_changed ON candidates(stage_changed_at DESC)"
+            )
             for key, value in DEFAULT_SETTINGS.items():
                 conn.execute(
                     "INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)",

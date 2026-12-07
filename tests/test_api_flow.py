@@ -17,7 +17,7 @@ def test_health(client):
     response = client.get("/api/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
-    assert response.json()["version"] == "0.1.1"
+    assert response.json()["version"] == "0.2.0"
 
 
 def test_review_requires_candidate(client):
@@ -48,13 +48,14 @@ def test_duplicate_import_is_rejected(client):
     assert second.status_code == 409
 
 
-def test_anti_then_done_skips_manual_review(client):
+def test_new_can_move_to_done_and_back(client):
     item = client.post("/api/candidates", json={"url": "https://youtu.be/A7kBN0rs1SI"}).json()
-    assert client.post(f"/api/candidates/{item['id']}/move", json={"stage": "anti"}).status_code == 200
-
     moved = client.post(f"/api/candidates/{item['id']}/move", json={"stage": "done"})
     assert moved.status_code == 200
     assert moved.json()["stage"] == "done"
+    back = client.post(f"/api/candidates/{item['id']}/move", json={"stage": "new"})
+    assert back.status_code == 200
+    assert back.json()["stage"] == "new"
 
 
 def test_new_can_be_rejected_directly(client):
@@ -77,7 +78,6 @@ def test_bulk_import_splits_and_skips_duplicates(client):
 
 def test_duplicate_status_rejects_candidate(client):
     item = client.post("/api/candidates", json={"url": "https://youtu.be/A7kBN0rs1SI"}).json()
-    client.post(f"/api/candidates/{item['id']}/move", json={"stage": "anti"})
     result = client.post(f"/api/candidates/{item['id']}/duplicate", json={"status": "duplicate"})
     assert result.status_code == 200
     assert result.json()["stage"] == "rejected"
@@ -101,3 +101,16 @@ def test_stats_counts(client):
     stats = client.get("/api/stats").json()
     assert stats["total"] == 2
     assert stats["counts"]["new"] == 2
+
+
+def test_pagination_and_period_filter(client):
+    for index in range(55):
+        client.post("/api/candidates", json={"url": f"https://youtu.be/AAAAAAA{index:04d}"})
+    first = client.get("/api/candidates?stage=new&page=1&page_size=50").json()
+    assert len(first["items"]) == 50
+    assert first["total"] == 55
+    assert first["pages"] == 2
+    second = client.get("/api/candidates?stage=new&page=2&page_size=50").json()
+    assert len(second["items"]) == 5
+    today = client.get("/api/candidates?stage=new&period=today&page_size=50").json()
+    assert today["total"] == 55

@@ -270,10 +270,9 @@ Expected: all fixtures normalize deterministically.
 **Transitions:**
 
 ```text
-new -> anti
+new -> done
 new -> rejected
-anti -> done
-anti -> rejected
+done -> new
 done -> rejected
 rejected -> new
 ```
@@ -281,8 +280,9 @@ rejected -> new
 **Rules:**
 
 - invalid transition raises `InvalidTransition`;
-- after the anti-duplicate check the user can move the item directly to `done`;
-- `rejected` requires a rejection code;
+- the anti-duplicate tab was removed: copy the link from `new` and check it in the external service;
+- `new` can go straight to `done` with or without a block review;
+- `done` and `rejected` can be returned to `new`;
 - every transition writes an audit event.
 
 **Verify:**

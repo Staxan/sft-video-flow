@@ -37,11 +37,14 @@ Override with `SFT_VIDEO_FLOW_HOME`.
 - Keep a persistent queue of links across browser and agent sessions.
 - Move candidates through explicit stages:
   - new
-  - anti-duplicate
   - done
   - rejected
-- Copy links on the anti-duplicate stage with one click.
-- Import one or many links at once; the channel and title are resolved from YouTube metadata.
+- Check blockiness from the `new` stage and move straight to `done`.
+- Copy the link on `new` for the external anti-duplicate service.
+- Import one or many links at once; channel, duration and available resolution are resolved from YouTube metadata.
+- Return items from `done` or `rejected` back to `new`.
+- Filter by today / 7 days / 30 days / all; 50 items per page.
+- Check the local database before adding or searching for links.
 - Preserve per-channel limits and normalized links.
 - Run a preliminary checklist before handing links to the human reviewer.
 - Run a deeper local analysis after the human confirms the candidate.

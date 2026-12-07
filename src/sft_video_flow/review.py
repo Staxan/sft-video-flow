@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import uuid
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
@@ -46,12 +47,18 @@ def _run(command: list[str], cwd: Path, timeout: int) -> subprocess.CompletedPro
 class ReviewManager:
     """Build short review playlists and score blockiness with ffmpeg."""
 
-    def __init__(self, root: Path, max_workers: int = 2) -> None:
+    def __init__(
+        self,
+        root: Path,
+        max_workers: int = 2,
+        on_complete: Callable[[str, dict[str, Any]], None] | None = None,
+    ) -> None:
         self.root = root
         self.root.mkdir(parents=True, exist_ok=True)
         self.ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
         self._jobs: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
+        self._on_complete = on_complete
         self._executor = ThreadPoolExecutor(max_workers=max_workers)
 
     def start(self, candidate: dict[str, Any]) -> dict[str, Any]:
@@ -367,6 +374,13 @@ class ReviewManager:
                 timeline=timeline,
             )
             self._write(job_id)
+            if self._on_complete:
+                try:
+                    completed = self.get(job_id)
+                    if completed:
+                        self._on_complete(completed["candidate_id"], completed)
+                except Exception as error:  # noqa: BLE001 - persistence must not fail the job
+                    note(f"callback failed: {type(error).__name__}: {error}")
         except BaseException as error:  # noqa: BLE001 - job boundary must surface any failure
             note(f"FAILED {type(error).__name__}: {error}")
             self._update(

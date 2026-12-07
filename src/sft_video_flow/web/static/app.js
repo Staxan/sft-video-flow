@@ -3,7 +3,6 @@ const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
 const STAGE_LABELS = {
   new: "Новые",
-  anti: "Анти-дубль",
   done: "Готово",
   rejected: "Отклонено",
 };
@@ -14,12 +13,17 @@ const state = {
   query: "",
   selectedId: null,
   candidates: [],
-  stats: { counts: { new: 0, anti: 0, done: 0, rejected: 0 }, total: 0, channels: {} },
+  stats: { counts: { new: 0, done: 0, rejected: 0 }, total: 0, channels: {} },
+  period: localStorage.getItem("kadr-period") || "all",
+  page: 1,
+  pages: 1,
+  total: 0,
+  pageSize: 50,
   settings: {},
   tasks: [],
   pendingTheme: null,
   loading: false,
-  version: "0.1.1",
+  version: "0.2.0",
   review: {
     open: false,
     job: null,
@@ -97,34 +101,54 @@ function applyTheme(preference, persist = false) {
 
 function currentFilteredItems() {
   const query = state.query.trim().toLowerCase();
-  return state.candidates
-    .filter((item) => item.stage === state.tab)
-    .filter((item) => !query || `${item.title} ${item.channel_name || ""} ${item.category}`.toLowerCase().includes(query));
+  return state.candidates.filter((item) =>
+    !query || `${item.title} ${item.channel_name || ""} ${item.category}`.toLowerCase().includes(query)
+  );
+}
+
+function candidatesUrl() {
+  const params = new URLSearchParams({
+    stage: state.tab,
+    period: state.period,
+    page: String(state.page),
+    page_size: String(state.pageSize),
+  });
+  if (state.query.trim()) params.set("q", state.query.trim());
+  return `/api/candidates?${params.toString()}`;
+}
+
+async function loadCandidates({ keepSelection = true } = {}) {
+  const data = await api(candidatesUrl());
+  state.candidates = data.items;
+  state.total = data.total;
+  state.page = data.page;
+  state.pages = data.pages;
+  if (data.counts) state.stats.counts = data.counts;
+  if (!keepSelection || !state.selectedId || !state.candidates.some((x) => x.id === state.selectedId)) {
+    state.selectedId = currentFilteredItems()[0]?.id || null;
+  }
+  render();
 }
 
 async function loadAll({ keepSelection = true } = {}) {
   state.loading = true;
   render();
   try {
-    const [health, settings, stats, candidates, tasks] = await Promise.all([
+    const [health, settings, stats, tasks] = await Promise.all([
       api("/api/health"),
       api("/api/settings"),
       api("/api/stats"),
-      api("/api/candidates"),
       api("/api/tasks"),
     ]);
     state.version = health.version || state.version;
     state.settings = settings;
     state.stats = stats;
-    state.candidates = candidates.items;
     state.tasks = tasks.items;
     $("#version").textContent = `v${state.version}`;
     $("#reviewVersion").textContent = `v${state.version}`;
     const preference = settings.theme || localStorage.getItem("sft-theme") || "system";
     applyTheme(preference, false);
-    if (!keepSelection || !state.selectedId || !state.candidates.some((x) => x.id === state.selectedId)) {
-      state.selectedId = currentFilteredItems()[0]?.id || null;
-    }
+    await loadCandidates({ keepSelection });
   } catch (error) {
     toast(error.message, "error");
   } finally {
@@ -137,24 +161,25 @@ function filteredList() {
   return currentFilteredItems();
 }
 
+function blocksBadge(item) {
+  const zones = item.report?.findings?.length || 0;
+  return zones
+    ? `<span class="tag amber">Блоки: ${zones} ${plural(zones, "зона", "зоны", "зон")}</span>`
+    : `<span class="tag neutral">Блоки не проверены</span>`;
+}
+
 function rowActions(item) {
-  const open = `<a class="btn icon" href="${esc(item.canonical_url)}" target="_blank" rel="noopener" title="Открыть на YouTube">${icon("external")}</a>`;
-  const reject = `<button class="btn danger icon" data-action="move" data-stage="rejected" data-id="${item.id}" title="Отклонить">×</button>`;
+  const copy = `<button class="btn icon" data-action="copy" data-id="${item.id}" title="Копировать ссылку">${icon("copy")}</button>`;
   const blocks = `<button class="btn icon" data-action="review" data-id="${item.id}" title="Проверить блоки">${icon("scan")}</button>`;
+  const reject = `<button class="btn danger icon" data-action="move" data-stage="rejected" data-id="${item.id}" title="Удалить">×</button>`;
+  const back = `<button class="btn" data-action="move" data-stage="new" data-id="${item.id}">Вернуть</button>`;
   if (state.tab === "new") {
-    return `${open}${reject}<button class="btn primary" data-action="move" data-stage="anti" data-id="${item.id}">Дальше</button>`;
-  }
-  if (state.tab === "anti") {
-    const copy = `<button class="btn icon" data-action="copy" data-id="${item.id}" title="Копировать ссылку">${icon("copy")}</button>`;
-    if (item.duplicate_status === "duplicate") {
-      return `${copy}${reject}<span class="tag red">Дубль</span>`;
-    }
-    return `${copy}${blocks}${reject}<button class="btn danger" data-action="duplicate" data-id="${item.id}">Дубль</button><button class="btn primary" data-action="move" data-stage="done" data-id="${item.id}">Далее</button>`;
+    return `${copy}${blocks}<button class="btn primary" data-action="move" data-stage="done" data-id="${item.id}">Дальше</button>${reject}`;
   }
   if (state.tab === "done") {
-    return `<button class="btn icon" data-action="copy" data-id="${item.id}" title="Копировать ссылку">${icon("copy")}</button>${blocks}${open}`;
+    return `${back}${reject}`;
   }
-  return `${open}<button class="btn" data-action="move" data-stage="new" data-id="${item.id}">Вернуть</button>`;
+  return back;
 }
 
 function formatAddedTime(value) {
@@ -174,13 +199,8 @@ function channelHref(item) {
 
 function rowHTML(item) {
   const flags = (item.flags || []).slice(0, 2);
-  const antiCopy = state.tab === "anti";
-  const title = antiCopy
-    ? `<button class="linklike" data-action="copy" data-id="${item.id}" title="Копировать ссылку">${esc(item.title)}</button>`
-    : `<a href="${esc(item.canonical_url)}" target="_blank" rel="noopener">${esc(item.title)}</a>`;
-  const thumb = antiCopy
-    ? `<button class="thumb copyable" style="background-image:url('${esc(item.thumbnail_url || "")}')" data-action="copy" data-id="${item.id}" aria-label="Копировать ссылку"></button>`
-    : `<div class="thumb" style="background-image:url('${esc(item.thumbnail_url || "")}')"></div>`;
+  const title = `<a href="${esc(item.canonical_url)}" target="_blank" rel="noopener">${esc(item.title)}</a>`;
+  const thumb = `<div class="thumb" style="background-image:url('${esc(item.thumbnail_url || "")}')"></div>`;
   const channelUrl = channelHref(item);
   const channel = channelUrl
     ? `<a href="${esc(channelUrl)}" target="_blank" rel="noopener">${esc(item.channel_name || "Канал")}</a>`
@@ -193,7 +213,9 @@ function rowHTML(item) {
         ${title}
         <div class="row-meta">
           <span>${esc(item.category)}</span><span class="sep"></span><span>${esc(item.duration)}</span>
+          ${item.resolution_label ? `<span class="sep"></span><span>${esc(item.resolution_label)}</span>` : ""}
           ${added ? `<span class="sep"></span><span>${added}</span>` : ""}
+          ${blocksBadge(item)}
           ${flags.map((flag) => `<span class="tag ${tagClass(flag)}">${esc(flag)}</span>`).join("")}
         </div>
       </div>
@@ -214,11 +236,15 @@ function tagClass(flag) {
 function dateGroups(items) {
   const groups = new Map();
   for (const item of items) {
-    const key = item.date_done || "Без даты";
+    const key = localDateKey(item.stage_changed_at || item.updated_at || item.created_at);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(item);
   }
-  return [...groups.entries()].sort((a, b) => b[0].localeCompare(a[0], "ru"));
+  return [...groups.entries()].sort((a, b) => b[0].localeCompare(a[0]));
+}
+
+function movedGroups(items) {
+  return dateGroups(items);
 }
 
 function localDateKey(value) {
@@ -260,24 +286,17 @@ function listHTML() {
   if (!items.length) {
     const text = state.query
       ? "По этому запросу ничего не найдено. Измени поиск."
-      : "Добавь ссылку или создай задачу поиска.";
+      : state.period === "all"
+        ? "Добавь ссылку или создай задачу поиска."
+        : "За выбранный период записей нет. Переключи фильтр.";
     return `<div class="empty"><b>Здесь пока пусто</b>${text}</div>`;
   }
-  if (state.tab === "done") {
-    return dateGroups(items).map(([date, group]) => `
-      <section class="date-group">
-        <h3 class="date-head">${esc(date)} <span>${group.length} ${plural(group.length, "видео", "видео", "видео")}</span></h3>
-        <div class="list">${group.map(rowHTML).join("")}</div>
-      </section>`).join("");
-  }
-  if (state.tab === "new") {
-    return addedGroups(items).map(([key, group]) => `
-      <section class="date-group">
-        <h3 class="date-head">${esc(addedDateLabel(key))} <span>${group.length} ${plural(group.length, "видео", "видео", "видео")}</span></h3>
-        <div class="list">${group.map(rowHTML).join("")}</div>
-      </section>`).join("");
-  }
-  return items.map(rowHTML).join("");
+  const groups = state.tab === "new" ? addedGroups(items) : movedGroups(items);
+  return groups.map(([key, group]) => `
+    <section class="date-group">
+      <h3 class="date-head">${esc(addedDateLabel(key))} <span>${group.length} ${plural(group.length, "видео", "видео", "видео")}</span></h3>
+      <div class="list">${group.map(rowHTML).join("")}</div>
+    </section>`).join("");
 }
 
 function checksHTML(item) {
@@ -292,49 +311,88 @@ function inspectorHTML() {
     return `<div class="inspect-top"><h2>Карточка видео</h2></div>
       <div class="empty" style="padding:38px 15px"><b>Ничего не выбрано</b>Выбери ссылку слева.</div>`;
   }
-  const antiAction = item.stage === "anti"
-    ? `<button class="btn" data-action="copy" data-id="${item.id}">${icon("copy")} Копировать</button><button class="btn danger" data-action="duplicate" data-id="${item.id}">Дубль</button><button class="btn primary" data-action="move" data-stage="done" data-id="${item.id}">Далее</button>`
-    : `<a class="btn" href="${esc(item.canonical_url)}" target="_blank" rel="noopener">${icon("external")} YouTube</a>`;
-  const rejectAction = ["new", "anti"].includes(item.stage)
-    ? `<button class="btn danger" data-action="move" data-stage="rejected" data-id="${item.id}">Отклонить</button>`
+  const copyAction = item.stage === "new"
+    ? `<button class="btn" data-action="copy" data-id="${item.id}">${icon("copy")} Копировать</button>`
     : "";
-  const blocksAction = ["anti", "done"].includes(item.stage)
+  const blocksAction = item.stage === "new"
     ? `<button class="btn" data-action="review" data-id="${item.id}">${icon("scan")} Проверить блоки</button>`
+    : "";
+  const nextAction = item.stage === "new"
+    ? `<button class="btn primary" data-action="move" data-stage="done" data-id="${item.id}">Дальше</button>`
+    : "";
+  const backAction = ["done", "rejected"].includes(item.stage)
+    ? `<button class="btn" data-action="move" data-stage="new" data-id="${item.id}">Вернуть</button>`
+    : "";
+  const rejectAction = ["new", "done"].includes(item.stage)
+    ? `<button class="btn danger" data-action="move" data-stage="rejected" data-id="${item.id}">Удалить</button>`
     : "";
   const channelUrl = channelHref(item);
   const channelLine = channelUrl
     ? `<a href="${esc(channelUrl)}" target="_blank" rel="noopener">${esc(item.channel_name || "Канал")}</a>`
     : esc(item.channel_name || "Канал не указан");
   const addedLabel = item.created_at ? new Date(item.created_at).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" }) : "неизвестно";
-  const duplicateNote = item.stage === "anti"
-    ? `<div class="dupe-state ${esc(item.duplicate_status)}">Анти-дубль: ${item.duplicate_status === "new" ? "новое" : item.duplicate_status === "duplicate" ? "дубль" : "не проверено"}</div>`
-    : "";
+  const zones = item.report?.findings?.length || 0;
   return `<div class="inspect-top"><h2>Карточка видео</h2><button class="kebab" aria-label="Меню">···</button></div>
     <div class="inspect-thumb" style="background-image:url('${esc(item.thumbnail_url || "")}')"></div>
-    <h3 class="inspect-title">${esc(item.title)}</h3>
+    <a class="inspect-title" href="${esc(item.canonical_url)}" target="_blank" rel="noopener">${esc(item.title)}</a>
     <div class="inspect-sub">${channelLine} · ${esc(item.category)}<br>${esc(item.duration)} · ${esc(item.resolution_label || "разрешение неизвестно")}<br>Добавлено ${esc(addedLabel)}</div>
     <div class="meta-strip">
       <span class="tag blue">${esc(STAGE_LABELS[item.stage] || item.stage)}</span>
-      <span class="tag ${item.duplicate_status === "new" ? "green" : item.duplicate_status === "duplicate" ? "red" : "neutral"}">${item.duplicate_status === "new" ? "Новое" : item.duplicate_status === "duplicate" ? "Дубль" : "Анти-дубль не проверен"}</span>
+      ${blocksBadge(item)}
+      ${(item.flags || []).map((flag) => `<span class="tag ${tagClass(flag)}">${esc(flag)}</span>`).join("")}
     </div>
-    <div class="inspect-actions">${antiAction}${blocksAction}${rejectAction}</div>
-    ${duplicateNote}
+    <div class="inspect-actions">${copyAction}${blocksAction}${nextAction}${backAction}${rejectAction}</div>
     <div class="section-rule"></div>
     <div class="section-label">Первичные проверки</div>
     ${checksHTML(item)}
-    ${item.report?.findings?.length ? `<div class="section-rule"></div><div class="section-label">Отчёт проверки <span class="tag amber">${item.report.findings.length} сигнала</span></div>${item.report.findings.map((finding) => `<div class="report"><div class="report-head"><b>${esc(finding.title || "Возможный артефакт")}</b><span class="timecode">${esc(finding.time || "?")}</span></div><p>${esc(finding.text || "")}</p></div>`).join("")}` : ""}
+    ${zones ? `<div class="section-rule"></div><div class="section-label">Отчёт проверки <span class="tag amber">${zones} сигнала</span></div>${item.report.findings.map((finding) => `<div class="report"><div class="report-head"><b>${esc(finding.title || "Возможный артефакт")}</b><span class="timecode">${esc(finding.time || "?")}</span></div><p>${esc(finding.text || "")}</p></div>`).join("")}` : ""}
     <div class="section-rule"></div>
     <div class="tiny-label">Заметка</div><div class="note">${esc(item.note || "Без заметки.")}</div>`;
 }
 
+function renderPagination() {
+  const nav = $("#pagination");
+  if (state.pages <= 1) {
+    nav.hidden = true;
+    nav.innerHTML = "";
+    return;
+  }
+  const buttons = [];
+  const add = (page, label = String(page), active = false, disabled = false) => {
+    buttons.push(`<button data-page="${page}" ${active ? 'class="active"' : ""} ${disabled ? "disabled" : ""}>${label}</button>`);
+  };
+  add(state.page - 1, "‹", false, state.page <= 1);
+  const pages = [];
+  if (state.pages <= 7) {
+    for (let i = 1; i <= state.pages; i += 1) pages.push(i);
+  } else {
+    pages.push(1);
+    for (let i = Math.max(2, state.page - 1); i <= Math.min(state.pages - 1, state.page + 1); i += 1) pages.push(i);
+    pages.push(state.pages);
+  }
+  let previous = 0;
+  for (const page of pages) {
+    if (previous && page - previous > 1) buttons.push(`<span class="ellipsis">…</span>`);
+    add(page, String(page), page === state.page);
+    previous = page;
+  }
+  add(state.page + 1, "›", false, state.page >= state.pages);
+  nav.innerHTML = buttons.join("");
+  nav.hidden = false;
+}
+
 function renderTabs() {
   $$(".tab").forEach((tab) => tab.classList.toggle("active", tab.dataset.tab === state.tab));
+  $$(".period-chip").forEach((chip) => chip.classList.toggle("active", chip.dataset.period === state.period));
   for (const [stage, value] of Object.entries(state.stats.counts || {})) {
     const el = $(`#count-${stage}`);
     if (el) el.textContent = value;
   }
-  const n = filteredList().length;
-  $("#listNote").textContent = `${n} ${plural(n, "кандидат", "кандидата", "кандидатов")}`;
+  $("#listNote").textContent = `${state.total} ${plural(state.total, "кандидат", "кандидата", "кандидатов")}`;
+  const start = state.total ? (state.page - 1) * state.pageSize + 1 : 0;
+  const end = Math.min(state.total, state.page * state.pageSize);
+  $("#pageNote").textContent = state.total ? `${start}-${end} из ${state.total}` : "нет записей";
+  renderPagination();
 }
 
 function renderTasks() {
@@ -409,12 +467,9 @@ async function copyCandidate(id) {
 
 async function moveCandidate(id, stage) {
   try {
-    const updated = await api(`/api/candidates/${id}/move`, { method: "POST", body: JSON.stringify({ stage }) });
-    const index = state.candidates.findIndex((x) => x.id === id);
-    if (index >= 0) state.candidates[index] = updated;
+    await api(`/api/candidates/${id}/move`, { method: "POST", body: JSON.stringify({ stage }) });
     await refreshStats();
-    state.selectedId = currentFilteredItems()[0]?.id || null;
-    render();
+    await loadCandidates({ keepSelection: false });
     toast(`Перемещено: ${STAGE_LABELS[stage] || stage}`);
   } catch (error) {
     toast(error.message, "error");
@@ -440,13 +495,19 @@ async function refreshStats() {
   state.stats = await api("/api/stats");
 }
 
-function selectTab(tab) {
+async function selectTab(tab) {
   state.tab = tab;
   state.view = "pipeline";
+  state.page = 1;
   $("#searchInput").value = "";
   state.query = "";
-  state.selectedId = filteredList()[0]?.id || null;
+  state.selectedId = null;
   render();
+  try {
+    await loadCandidates({ keepSelection: false });
+  } catch (error) {
+    toast(error.message, "error");
+  }
 }
 
 function openModal(id) {
@@ -508,16 +569,18 @@ async function importCandidate(event) {
       method: "POST",
       body: JSON.stringify({ urls: raw }),
     });
-    if (result.created.length) {
-      state.candidates.unshift(...result.created);
-      state.selectedId = result.created[0].id;
-    }
+    const firstId = result.created[0]?.id || null;
     state.tab = "new";
+    state.page = 1;
     $("#importForm").reset();
     $("#importError").textContent = "";
     closeModal("importModal");
     await refreshStats();
-    render();
+    await loadCandidates({ keepSelection: false });
+    if (firstId && state.candidates.some((item) => item.id === firstId)) {
+      state.selectedId = firstId;
+      render();
+    }
     const parts = [];
     if (result.created.length) parts.push(`добавлено: ${result.created.length}`);
     if (result.duplicates.length) parts.push(`уже в базе: ${result.duplicates.length}`);
@@ -667,6 +730,16 @@ async function pollReview(jobId) {
       clearInterval(state.review.timer);
       state.review.timer = null;
       if (job.segments.length) selectReviewSegment(1);
+      if (job.candidate_id) {
+        try {
+          const updated = await api(`/api/candidates/${job.candidate_id}`);
+          const index = state.candidates.findIndex((x) => x.id === updated.id);
+          if (index >= 0) state.candidates[index] = updated;
+          render();
+        } catch {
+          // The review stays usable even if the queue row cannot be refreshed.
+        }
+      }
       return;
     }
     if (job.status === "failed") {
@@ -793,8 +866,6 @@ $("#list").addEventListener("click", async (event) => {
     if (action.dataset.action === "copy") return copyCandidate(id);
     if (action.dataset.action === "move") return moveCandidate(id, action.dataset.stage);
     if (action.dataset.action === "review") return openReview(id);
-    if (action.dataset.action === "duplicate") return setDuplicate(id, "duplicate");
-    if (action.dataset.action === "dupe-new") return setDuplicate(id, "new");
   }
   if (row) {
     state.selectedId = row.dataset.id;
@@ -814,6 +885,19 @@ $("#inspector").addEventListener("click", (event) => {
   if (action.dataset.action === "review") openReview(action.dataset.id);
 });
 $$(".tab").forEach((tab) => tab.addEventListener("click", () => selectTab(tab.dataset.tab)));
+$$(".period-chip").forEach((chip) => chip.addEventListener("click", async () => {
+  state.period = chip.dataset.period;
+  state.page = 1;
+  localStorage.setItem("kadr-period", state.period);
+  renderTabs();
+  try { await loadCandidates({ keepSelection: false }); } catch (error) { toast(error.message, "error"); }
+}));
+$("#pagination").addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-page]");
+  if (!button || button.disabled) return;
+  state.page = Number(button.dataset.page);
+  try { await loadCandidates({ keepSelection: false }); } catch (error) { toast(error.message, "error"); }
+});
 $$(".rail-btn[data-view]").forEach((button) => button.addEventListener("click", () => {
   if (button.dataset.view === "database") {
     toast("Раздел базы появится в следующей версии");
@@ -824,10 +908,15 @@ $$(".rail-btn[data-view]").forEach((button) => button.addEventListener("click", 
   state.view = button.dataset.view;
   render();
 }));
+let searchTimer = null;
 $("#searchInput").addEventListener("input", (event) => {
   state.query = event.target.value;
-  state.selectedId = filteredList()[0]?.id || null;
+  state.page = 1;
   render();
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(async () => {
+    try { await loadCandidates({ keepSelection: false }); } catch (error) { toast(error.message, "error"); }
+  }, 250);
 });
 $("#addCandidateBtn").addEventListener("click", openImportModal);
 $("#importForm").addEventListener("submit", importCandidate);
@@ -852,6 +941,12 @@ $("#taskForm").addEventListener("submit", createTask);
 $$("[data-close]").forEach((element) => element.addEventListener("click", () => closeModal(element.dataset.close)));
 
 $("#reviewClose").addEventListener("click", closeReview);
+$("#reviewCopy").addEventListener("click", async () => {
+  const url = state.review.job?.url;
+  if (!url) return;
+  const ok = await copyText(url);
+  toast(ok ? "Ссылка скопирована" : "Не удалось скопировать", ok ? "default" : "error");
+});
 $("#reviewSegments").addEventListener("click", (event) => {
   const button = event.target.closest("[data-review-seg]");
   if (button) selectReviewSegment(button.dataset.reviewSeg);
