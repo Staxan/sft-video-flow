@@ -234,11 +234,15 @@ class ReviewManager:
         if self._valid_video_file(cached):
             return self._link_cached_segment(cached, job_dir, index)
         cached.unlink(missing_ok=True)
-        # Recover complete files left by previous runs that failed after yt-dlp
-        # finished downloading but before the cache publication step.
-        if self._valid_video_file(temp_target):
-            temp_target.replace(cached)
+        # yt-dlp appends its own .part suffix to an output ending in .part.mp4.
+        # Recover a complete file left by an interrupted publish step.
+        leftovers = sorted(cached.parent.glob(f"{temp_target.name}*"))
+        leftovers = [path for path in leftovers if self._valid_video_file(path)]
+        if leftovers:
+            leftovers[0].replace(cached)
             return self._link_cached_segment(cached, job_dir, index)
+        for leftover in cached.parent.glob(f"{temp_target.name}*"):
+            leftover.unlink(missing_ok=True)
         temp_target.unlink(missing_ok=True)
         command = [
             sys.executable,
@@ -267,12 +271,25 @@ class ReviewManager:
             str(temp_target),
             url,
         ]
-        result = _run(command, job_dir, timeout)
+        try:
+            result = _run(command, job_dir, timeout)
+        except subprocess.TimeoutExpired:
+            temp_target.unlink(missing_ok=True)
+            fallback = command.copy()
+            format_index = fallback.index("232+140/22+140/b")
+            fallback[format_index] = "22+140/b"
+            try:
+                result = _run(fallback, job_dir, max(180, timeout))
+            except subprocess.TimeoutExpired as second_error:
+                raise RuntimeError(
+                    f"тайм-аут скачивания {start:.3f}-{end:.3f} сек. "
+                    "Повтор с резервным форматом также не завершился."
+                ) from second_error
         if result.returncode != 0:
             message = (result.stderr or result.stdout or "").strip().splitlines()
             raise RuntimeError(message[-1] if message else "не удалось скачать фрагмент")
         files = sorted(cached.parent.glob(f"{temp_target.name}*"))
-        files = [path for path in files if path.suffix in {".mp4", ".webm", ".mkv"} and self._valid_video_file(path)]
+        files = [path for path in files if self._valid_video_file(path)]
         if not files:
             detail = (result.stderr or result.stdout or "").strip().splitlines()
             reason = detail[-1] if detail else "yt-dlp не создал валидный mp4"
