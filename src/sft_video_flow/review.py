@@ -195,6 +195,31 @@ class ReviewManager:
             shutil.copy2(cached, target)
         return target
 
+    def _valid_video_file(self, path: Path) -> bool:
+        if not path.is_file() or path.stat().st_size < 4096:
+            return False
+        probe = [
+            self.ffprobe,
+            "-hide_banner",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=codec_name,width,height:format=duration",
+            "-of",
+            "json",
+            str(path),
+        ]
+        try:
+            result = _run(probe, path.parent, 20)
+            info = json.loads(result.stdout or "{}")
+            streams = info.get("streams") or []
+            duration = float((info.get("format") or {}).get("duration") or 0)
+            return result.returncode == 0 and bool(streams) and duration > 0
+        except (OSError, ValueError, TypeError, subprocess.TimeoutExpired):
+            return False
+
     def _download_segment(
         self,
         job_dir: Path,
@@ -205,9 +230,15 @@ class ReviewManager:
         timeout: int = 120,
     ) -> Path:
         cached = self._cache_segment(url, index, start, end)
-        if cached.is_file() and cached.stat().st_size >= 4096:
-            return self._link_cached_segment(cached, job_dir, index)
         temp_target = cached.with_suffix(".part.mp4")
+        if self._valid_video_file(cached):
+            return self._link_cached_segment(cached, job_dir, index)
+        cached.unlink(missing_ok=True)
+        # Recover complete files left by previous runs that failed after yt-dlp
+        # finished downloading but before the cache publication step.
+        if self._valid_video_file(temp_target):
+            temp_target.replace(cached)
+            return self._link_cached_segment(cached, job_dir, index)
         temp_target.unlink(missing_ok=True)
         command = [
             sys.executable,
@@ -240,10 +271,12 @@ class ReviewManager:
         if result.returncode != 0:
             message = (result.stderr or result.stdout or "").strip().splitlines()
             raise RuntimeError(message[-1] if message else "не удалось скачать фрагмент")
-        files = sorted(job_dir.glob(f"{temp_target.name}*"))
-        files = [path for path in files if path.suffix in {".mp4", ".webm", ".mkv"}]
-        if not files or files[0].stat().st_size < 4096:
-            raise RuntimeError("фрагмент не создан")
+        files = sorted(cached.parent.glob(f"{temp_target.name}*"))
+        files = [path for path in files if path.suffix in {".mp4", ".webm", ".mkv"} and self._valid_video_file(path)]
+        if not files:
+            detail = (result.stderr or result.stdout or "").strip().splitlines()
+            reason = detail[-1] if detail else "yt-dlp не создал валидный mp4"
+            raise RuntimeError(f"не удалось сохранить фрагмент в кэш: {reason}")
         files[0].replace(cached)
         return self._link_cached_segment(cached, job_dir, index)
 
