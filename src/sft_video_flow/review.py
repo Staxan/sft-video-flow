@@ -556,6 +556,7 @@ class ReviewManager:
                     path for item_index, _, _, path in downloaded if item_index == segment["index"]
                 )
                 local_boxes = self._boxes_for_segment(source_path)
+                active_boxes: list[dict[str, Any]] = []
                 for box in local_boxes:
                     overlaps = [
                         finding for finding in related
@@ -588,7 +589,8 @@ class ReviewManager:
                             "type": "blocking",
                         }
                     )
-                segment["boxes"] = local_boxes
+                    active_boxes.append(box)
+                segment["boxes"] = active_boxes
             artifact_summary = rule_summary(findings, duration)
             artifact_summary["sensitivity"] = sensitivity_config(self.sensitivity).name
             artifact_summary["localized_candidates"] = sum(

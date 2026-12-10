@@ -32,7 +32,7 @@ skills/
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "sft-video-flow",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Local-first SFT video search, queue, duplicate check, and artifact review workflow.",
   "author": {
     "name": "Andrey",
@@ -119,7 +119,7 @@ skills/
 {
   "name": "sft-video-flow",
   "displayName": "КАДР (KADR)",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Search, triage, duplicate-check, and review SFT video candidates.",
   "author": {
     "name": "Andrey",

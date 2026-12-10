@@ -44,10 +44,12 @@ def test_review_cache_publishes_new_download_from_cache_directory(tmp_path, monk
         output = command[command.index("-o") + 1]
         with open(output, "wb") as video:
             video.write(b"downloaded-video" * 500)
+
         class Result:
             returncode = 0
             stdout = ""
             stderr = ""
+
         return Result()
 
     monkeypatch.setattr("sft_video_flow.review._run", fake_run)
