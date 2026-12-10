@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import math
 import re
@@ -16,11 +17,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .artifact_analysis import group_block_events, rule_summary, sensitivity_config
+
 MAX_REVIEW_SECONDS = 300
 SEGMENT_SECONDS = 8.0
 MAX_SEGMENTS = 12
-GRID_COLS = 4
-GRID_ROWS = 3
+GRID_COLS = 8
+GRID_ROWS = 6
 
 
 def _now() -> str:
@@ -54,11 +57,16 @@ class ReviewManager:
         root: Path,
         max_workers: int = 2,
         on_complete: Callable[[str, dict[str, Any]], None] | None = None,
+        sensitivity: str = "standard",
     ) -> None:
         self.root = root
         self.root.mkdir(parents=True, exist_ok=True)
+        self.cache_root = self.root / "cache"
+        self.cache_root.mkdir(parents=True, exist_ok=True)
         self.ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
         self.ffprobe = shutil.which("ffprobe") or "ffprobe"
+        self.sensitivity = sensitivity if sensitivity in {"low", "standard", "high"} else "standard"
+        self.max_duration_seconds = MAX_REVIEW_SECONDS
         self._jobs: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
         self._on_complete = on_complete
@@ -82,8 +90,10 @@ class ReviewManager:
             "duration": 0.0,
             "segments": [],
             "findings": [],
+            "artifact_summary": {},
+            "sensitivity": self.sensitivity,
             "timeline": [],
-            "max_duration": MAX_REVIEW_SECONDS,
+            "max_duration": self.max_duration_seconds,
         }
         with self._lock:
             self._jobs[job_id] = job
@@ -167,6 +177,24 @@ class ReviewManager:
             ranges.append((round(start, 3), round(start + length, 3)))
         return ranges
 
+    def _cache_dir(self, url: str) -> Path:
+        key = hashlib.sha256(url.encode("utf-8")).hexdigest()[:20]
+        return self.cache_root / key
+
+    def _cache_segment(self, url: str, index: int, start: float, end: float) -> Path:
+        cache_dir = self._cache_dir(url)
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        return cache_dir / f"seg_{index:02d}_{start:.3f}_{end:.3f}.mp4"
+
+    def _link_cached_segment(self, cached: Path, job_dir: Path, index: int) -> Path:
+        target = job_dir / "segments" / f"seg_{index:02d}.mp4"
+        target.unlink(missing_ok=True)
+        try:
+            target.hardlink_to(cached)
+        except OSError:
+            shutil.copy2(cached, target)
+        return target
+
     def _download_segment(
         self,
         job_dir: Path,
@@ -176,7 +204,11 @@ class ReviewManager:
         end: float,
         timeout: int = 120,
     ) -> Path:
-        target = job_dir / "segments" / f"seg_{index:02d}.%(ext)s"
+        cached = self._cache_segment(url, index, start, end)
+        if cached.is_file() and cached.stat().st_size >= 4096:
+            return self._link_cached_segment(cached, job_dir, index)
+        temp_target = cached.with_suffix(".part.mp4")
+        temp_target.unlink(missing_ok=True)
         command = [
             sys.executable,
             "-m",
@@ -201,18 +233,19 @@ class ReviewManager:
             "--merge-output-format",
             "mp4",
             "-o",
-            str(target),
+            str(temp_target),
             url,
         ]
         result = _run(command, job_dir, timeout)
         if result.returncode != 0:
             message = (result.stderr or result.stdout or "").strip().splitlines()
             raise RuntimeError(message[-1] if message else "не удалось скачать фрагмент")
-        files = sorted((job_dir / "segments").glob(f"seg_{index:02d}.*"))
+        files = sorted(job_dir.glob(f"{temp_target.name}*"))
         files = [path for path in files if path.suffix in {".mp4", ".webm", ".mkv"}]
         if not files or files[0].stat().st_size < 4096:
             raise RuntimeError("фрагмент не создан")
-        return files[0]
+        files[0].replace(cached)
+        return self._link_cached_segment(cached, job_dir, index)
 
     def _block_scores(self, segment: Path, source_start: float) -> list[dict[str, float]]:
         meta_name = f"{segment.stem}.blocks.txt"
@@ -276,16 +309,24 @@ class ReviewManager:
         except (TypeError, ValueError):
             return 0, 0
 
-    def _cell_score(self, segment: Path, row: int, col: int, source_w: int, source_h: int) -> float:
+    def _cell_score(
+        self,
+        segment: Path,
+        row: int,
+        col: int,
+        source_w: int,
+        source_h: int,
+        period: int,
+    ) -> float:
         """Mean blockdetect score for one grid cell of a segment."""
         if source_w <= 0 or source_h <= 0:
             return 0.0
         cell_w = max(2, (source_w // GRID_COLS) // 2 * 2)
         cell_h = max(2, (source_h // GRID_ROWS) // 2 * 2)
-        meta = segment.parent / f"cell_{row}_{col}.txt"
+        meta = segment.parent / f"cell_{row}_{col}_{period}.txt"
         filter_value = (
             f"crop={cell_w}:{cell_h}:{col * cell_w}:{row * cell_h},"
-            "blockdetect=period_min=8:period_max=32:planes=1,"
+            f"blockdetect=period_min={period}:period_max={period}:planes=1,"
             f"metadata=print:file={meta.name}"
         )
         command = [
@@ -314,31 +355,43 @@ class ReviewManager:
         meta.unlink(missing_ok=True)
         return statistics.fmean(scores) if scores else 0.0
 
-    def _boxes_for_segment(self, segment: Path) -> list[dict[str, float]]:
+    def _boxes_for_segment(self, segment: Path) -> list[dict[str, Any]]:
         source_w, source_h = self._segment_size(segment)
-        cells: list[tuple[int, int, float]] = []
-        with ThreadPoolExecutor(max_workers=4) as pool:
+        periods = (8, 16, 32)
+        cells: list[tuple[int, int, dict[int, float]]] = []
+        with ThreadPoolExecutor(max_workers=8) as pool:
             futures = {
-                pool.submit(self._cell_score, segment, row, col, source_w, source_h): (row, col)
+                pool.submit(self._cell_score, segment, row, col, source_w, source_h, period): (row, col, period)
                 for row in range(GRID_ROWS)
                 for col in range(GRID_COLS)
+                for period in periods
             }
+            grouped: dict[tuple[int, int], dict[int, float]] = {}
             for future in as_completed(futures):
-                row, col = futures[future]
-                cells.append((row, col, future.result()))
-        scores = [score for _, _, score in cells]
-        if not scores:
+                row, col, period = futures[future]
+                grouped.setdefault((row, col), {})[period] = future.result()
+        cells = [(row, col, values) for (row, col), values in grouped.items()]
+        if not cells:
             return []
-        median = statistics.median(scores)
-        threshold = max(1.01, median * 1.06)
-        hot = {(row, col, score) for row, col, score in cells if score >= threshold}
+        medians = {
+            period: statistics.median([values.get(period, 0.0) for _, _, values in cells])
+            for period in periods
+        }
+        hot: list[tuple[int, int, float, list[int]]] = []
+        for row, col, values in cells:
+            active = [
+                period for period in periods
+                if values.get(period, 0.0) >= max(1.01, medians[period] * 1.06)
+            ]
+            if len(active) >= 2:
+                score = statistics.fmean(values[period] for period in active)
+                hot.append((row, col, score, active))
         if not hot:
             return []
-        # Keep only the strongest cells so the picture does not turn into a grid.
-        hot = set(sorted(hot, key=lambda item: item[2], reverse=True)[:8])
-        boxes: list[dict[str, float]] = []
+        hot = sorted(hot, key=lambda item: item[2], reverse=True)[:12]
+        boxes: list[dict[str, Any]] = []
         for row in range(GRID_ROWS):
-            columns = sorted(col for r, col, _ in hot if r == row)
+            columns = sorted(col for r, col, _, _ in hot if r == row)
             if not columns:
                 continue
             start = columns[0]
@@ -347,7 +400,8 @@ class ReviewManager:
                 if col is not None and col == previous + 1:
                     previous = col
                     continue
-                row_scores = [score for r, c, score in hot if r == row and start <= c <= previous]
+                row_scores = [score for r, c, score, _ in hot if r == row and start <= c <= previous]
+                active_periods = sorted({period for r, c, _, periods_used in hot if r == row and start <= c <= previous for period in periods_used})
                 boxes.append(
                     {
                         "x": round(start / GRID_COLS, 4),
@@ -355,6 +409,9 @@ class ReviewManager:
                         "w": round((previous - start + 1) / GRID_COLS, 4),
                         "h": round(1 / GRID_ROWS, 4),
                         "score": round(max(row_scores), 4),
+                        "periods": active_periods,
+                        "persistence": 0.0,
+                        "texture_contrast": round(max(row_scores), 4),
                     }
                 )
                 if col is not None:
@@ -380,10 +437,10 @@ class ReviewManager:
             note(f"duration={duration}")
             if duration <= 0:
                 raise RuntimeError("не удалось определить длительность видео")
-            if duration > MAX_REVIEW_SECONDS:
+            if duration > self.max_duration_seconds:
                 raise RuntimeError(
-                    f"Видео длиннее {MAX_REVIEW_SECONDS // 60} минут. "
-                    "Для проверки блоков нужен ролик до 5 минут."
+                    f"Видео длиннее {self.max_duration_seconds // 60} минут. "
+                    "Измените лимит длительности в настройках проверки."
                 )
             if duration < 5:
                 raise RuntimeError("Видео короче 5 секунд")
@@ -422,7 +479,7 @@ class ReviewManager:
             all_points: list[dict[str, Any]] = []
             for index, start, end, path in downloaded:
                 points = self._block_scores(path, start)
-                boxes = self._boxes_for_segment(path)
+                boxes: list[dict[str, Any]] = []
                 scores = [point["score"] for point in points] or [0.0]
                 segments.append(
                     {
@@ -447,27 +504,63 @@ class ReviewManager:
                     phase=f"Анализ {index} из {len(downloaded)}",
                 )
 
-            values = [point["score"] for point in all_points]
-            findings: list[dict[str, Any]] = []
-            if values:
-                median = statistics.median(values)
-                threshold = max(_pct(values, 0.95), median * 1.015)
-                candidates = [point for point in all_points if point["score"] >= threshold]
-                candidates.sort(key=lambda point: point["score"], reverse=True)
-                chosen: list[dict[str, Any]] = []
-                for point in candidates:
-                    if all(abs(point["time"] - other["time"]) >= 1.0 for other in chosen):
-                        chosen.append(
-                            {
-                                "time": point["time"],
-                                "score": round(point["score"], 4),
-                                "segment": point["segment"],
-                                "level": "high" if point["score"] >= _pct(values, 0.99) else "medium",
-                            }
-                        )
-                    if len(chosen) >= 12:
-                        break
-                findings = sorted(chosen, key=lambda item: item["time"])
+            findings = group_block_events(
+                all_points,
+                duration,
+                sensitivity=self.sensitivity,
+                sample_rate=30.0,
+            )
+            # Localize only temporal candidates; clean segments do not trigger the
+            # expensive spatial scan. These are candidate zones, not confirmations.
+            for segment in segments:
+                related = [
+                    finding for finding in findings
+                    if finding["start"] <= segment["end"] and finding["end"] >= segment["start"]
+                ]
+                if not related:
+                    continue
+                source_path = next(
+                    path for item_index, _, _, path in downloaded if item_index == segment["index"]
+                )
+                local_boxes = self._boxes_for_segment(source_path)
+                for box in local_boxes:
+                    overlaps = [
+                        finding for finding in related
+                        if finding["start"] <= segment["end"] and finding["end"] >= segment["start"]
+                    ]
+                    if not overlaps:
+                        continue
+                    start_time = max(segment["start"], min(f["start"] for f in overlaps))
+                    end_time = min(segment["end"], max(f["end"] for f in overlaps))
+                    segment_duration = max(0.001, segment["end"] - segment["start"])
+                    overlap_duration = max(0.0, end_time - start_time)
+                    persistence = min(1.0, overlap_duration / segment_duration)
+                    segment_scores = [
+                        float(item.get("max_score") or 0.0)
+                        for item in segments
+                    ]
+                    baseline = statistics.median(segment_scores) if segment_scores else 1.0
+                    texture_contrast = float(box["score"]) / max(baseline, 0.001)
+                    if persistence < 0.20:
+                        continue
+                    box.update(
+                        {
+                            "start": round(start_time, 3),
+                            "end": round(end_time, 3),
+                            "area_ratio": round(box["w"] * box["h"], 6),
+                            "persistence": round(persistence, 3),
+                            "texture_contrast": round(texture_contrast, 3),
+                            "grid": f"{GRID_COLS}x{GRID_ROWS}",
+                            "status": "candidate",
+                            "type": "blocking",
+                        }
+                    )
+                segment["boxes"] = local_boxes
+            artifact_summary = rule_summary(findings, duration)
+            artifact_summary["sensitivity"] = sensitivity_config(self.sensitivity).name
+            artifact_summary["localized_candidates"] = sum(
+                len(segment.get("boxes") or []) for segment in segments
+            )
             timeline = [
                 {
                     "index": segment["index"],
@@ -484,6 +577,7 @@ class ReviewManager:
                 progress=100,
                 segments=segments,
                 findings=findings,
+                artifact_summary=artifact_summary,
                 timeline=timeline,
             )
             self._write(job_id)

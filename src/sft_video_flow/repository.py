@@ -342,6 +342,9 @@ class Repository:
             "timezone",
             "automation_mode",
             "language",
+            "max_review_minutes",
+            "artifact_sensitivity",
+            "cache_retention_days",
         }
         with self.db.connect() as conn:
             for key, value in values.items():

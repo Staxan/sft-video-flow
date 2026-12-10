@@ -23,7 +23,7 @@
   <aside class="rail" aria-label="Основная навигация">
     <div class="brand-wrap">
       <div class="brand" title="КАДР">К</div>
-      <span class="version" id="version">v0.3.0</span>
+      <span class="version" id="version">v0.4.0</span>
     </div>
     <button class="rail-btn active" data-view="pipeline" aria-label="Пайплайн">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h10M4 18h7"/><circle cx="19" cy="12" r="2" fill="currentColor" stroke="none"/><circle cx="15" cy="18" r="2" fill="currentColor" stroke="none"/></svg>
@@ -123,7 +123,7 @@
   <header class="review-top">
     <button class="btn icon" id="reviewClose" title="Закрыть проверку">←</button>
     <div class="review-heading">
-      <div class="review-eyebrow">ПРОВЕРКА БЛОКОВ / <span id="reviewVersion">v0.3.0</span></div>
+      <div class="review-eyebrow">ПРОВЕРКА БЛОКОВ / <span id="reviewVersion">v0.4.0</span></div>
       <h2 id="reviewTitle">Видео</h2>
       <p id="reviewSubtitle">Подготовка фрагментов</p>
     </div>
@@ -137,6 +137,7 @@
   <div class="review-layout">
     <aside class="review-panel review-segments-panel">
       <div class="review-panel-head">Фрагменты <span id="reviewSegmentCount">0</span></div>
+      <div class="review-legend"><span class="legend-clean">Нет сигнала</span><span class="legend-warning">Проверить</span><span class="legend-critical">Сильный сигнал</span></div>
       <div class="review-segments" id="reviewSegments"></div>
     </aside>
     <main class="review-player">
@@ -153,10 +154,15 @@
         <button class="btn icon" id="reviewPlay" title="Играть / пауза">▶</button>
         <button class="btn icon" id="reviewNext" title="Следующий фрагмент">›</button>
         <select id="reviewSpeed" aria-label="Скорость">
-          <option value="0.25">0,25x</option>
+          <option value="0.25" selected>0,25x</option>
           <option value="0.5">0,5x</option>
           <option value="1">1x</option>
         </select>
+        <label class="review-range-label" for="reviewSeek">Позиция</label>
+        <input id="reviewSeek" class="review-range" type="range" min="0" max="1000" value="0" step="1" aria-label="Позиция в видео">
+        <label class="review-range-label" for="reviewVolume">Звук</label>
+        <input id="reviewVolume" class="review-range review-volume" type="range" min="0" max="100" value="30" step="1" aria-label="Громкость">
+        <span class="review-volume-value" id="reviewVolumeValue">30%</span>
         <button class="btn" id="reviewStepBack" title="Кадр назад">−1 кадр</button>
         <button class="btn" id="reviewStepForward" title="Кадр вперёд">+1 кадр</button>
         <button class="btn" id="reviewEnhance" title="Усилить контраст и тени">Усилить</button>
@@ -170,24 +176,6 @@
     </aside>
   </div>
 </section>
-
-<div class="modal" id="importModal" role="dialog" aria-modal="true" aria-labelledby="importHeading">
-  <div class="modal-backdrop" data-close="importModal"></div>
-  <div class="modal-card">
-    <div class="modal-head">
-      <div><h3 id="importHeading">Добавить видео</h3><p>Вставь одну или несколько ссылок YouTube или VK Video.</p></div>
-      <button class="modal-close" data-close="importModal" aria-label="Закрыть">×</button>
-    </div>
-    <form id="importForm">
-      <div class="form-grid">
-        <div class="field wide"><label for="importUrls">Ссылки</label><textarea id="importUrls" rows="7" placeholder="Одна ссылка на строку&#10;https://www.youtube.com/watch?v=...&#10;https://youtu.be/..." required></textarea></div>
-      </div>
-      <div class="form-hint">Можно вставить сразу несколько ссылок. Канал и название подтянутся автоматически. Если браузер не дал доступ к буферу, нажми Ctrl+V.</div>
-      <div class="form-error" id="importError"></div>
-      <div class="modal-actions"><button class="btn" type="button" data-close="importModal">Отмена</button><button class="btn primary" type="submit">Добавить</button></div>
-    </form>
-  </div>
-</div>
 
 <div class="modal" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
   <div class="modal-backdrop" data-close="settingsModal"></div>
@@ -211,6 +199,15 @@
           <div class="field"><label for="settingLimit">Лимит с канала</label><input id="settingLimit" type="number" min="1" max="100"></div>
           <div class="field wide"><label for="settingProjectName">Название проекта</label><input id="settingProjectName"></div>
         </div>
+      </div>
+      <div class="settings-section">
+        <div class="settings-title">Проверка видео</div>
+        <div class="form-grid">
+          <div class="field"><label for="settingMaxReview">Максимальная длительность, минут</label><input id="settingMaxReview" type="number" min="1" max="1440" value="5"></div>
+          <div class="field"><label for="settingSensitivity">Чувствительность</label><select id="settingSensitivity"><option value="low">Низкая</option><option value="standard" selected>Стандартная</option><option value="high">Высокая</option></select></div>
+          <div class="field"><label for="settingCacheRetention">Хранить кэш, дней</label><input id="settingCacheRetention" type="number" min="0" max="3650" value="30"></div>
+        </div>
+        <p class="form-help">Фрагменты сохраняются для повторного анализа. Удаление кэша добавим отдельной кнопкой.</p>
       </div>
       <div class="settings-section">
         <div class="settings-title">Внешний вид</div>

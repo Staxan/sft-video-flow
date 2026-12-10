@@ -23,7 +23,7 @@ const state = {
   tasks: [],
   pendingTheme: null,
   loading: false,
-  version: "0.3.0",
+  version: "0.4.0",
   review: {
     open: false,
     job: null,
@@ -530,6 +530,9 @@ function fillSettingsForm() {
   $("#settingProjectName").value = s.project_name || "";
   $("#settingTimezone").value = s.timezone || "Europe/Moscow";
   $("#settingMode").value = s.automation_mode || "assisted";
+  $("#settingMaxReview").value = s.max_review_minutes || "5";
+  $("#settingSensitivity").value = s.artifact_sensitivity || "standard";
+  $("#settingCacheRetention").value = s.cache_retention_days || "30";
   applyTheme(s.theme || "system");
   $("#settingsError").textContent = "";
 }
@@ -545,6 +548,9 @@ async function saveSettings(event) {
     theme: state.pendingTheme || "system",
     timezone: $("#settingTimezone").value.trim(),
     automation_mode: $("#settingMode").value,
+    max_review_minutes: Math.max(1, Number($("#settingMaxReview").value) || 5),
+    artifact_sensitivity: $("#settingSensitivity").value,
+    cache_retention_days: Math.max(0, Number($("#settingCacheRetention").value) || 30),
   };
   try {
     state.settings = await api("/api/settings", { method: "PUT", body: JSON.stringify(payload) });
@@ -557,55 +563,56 @@ async function saveSettings(event) {
   }
 }
 
-async function importCandidate(event) {
-  event.preventDefault();
+function clipboardUrls(text) {
+  const matches = String(text || "").match(/https?:\/\/[^\s,;]+/g) || [];
+  return [...new Set(matches.map((url) => url.replace(/[)\]}>,.!?]+$/g, "")))];
+}
+
+async function addCandidateFromClipboard() {
+  const button = $("#addCandidateBtn");
+  if (button.disabled) return;
+  button.disabled = true;
   try {
-    const raw = $("#importUrls").value.trim();
-    if (!raw) {
-      $("#importError").textContent = "Вставь хотя бы одну ссылку.";
+    if (!window.isSecureContext || !navigator.clipboard?.readText) {
+      throw new Error("Буфер обмена доступен только через http://127.0.0.1:8766. Открой КАДР на Windows 11 по этому адресу.");
+    }
+    let clipboardText;
+    try {
+      clipboardText = await navigator.clipboard.readText();
+    } catch {
+      throw new Error("Нет доступа к буферу обмена. Разреши его в браузере и нажми «Добавить» ещё раз.");
+    }
+    const urls = clipboardUrls(clipboardText);
+    if (!urls.length) {
+      toast("В буфере нет ссылки YouTube или VK Video", "error");
       return;
     }
+
     const result = await api("/api/candidates/bulk", {
       method: "POST",
-      body: JSON.stringify({ urls: raw }),
+      body: JSON.stringify({ urls }),
     });
     const firstId = result.created[0]?.id || null;
     state.tab = "new";
     state.page = 1;
-    $("#importForm").reset();
-    $("#importError").textContent = "";
-    closeModal("importModal");
+    state.selectedId = null;
     await refreshStats();
     await loadCandidates({ keepSelection: false });
     if (firstId && state.candidates.some((item) => item.id === firstId)) {
       state.selectedId = firstId;
       render();
     }
+
     const parts = [];
     if (result.created.length) parts.push(`добавлено: ${result.created.length}`);
     if (result.duplicates.length) parts.push(`уже в базе: ${result.duplicates.length}`);
     if (result.invalid.length) parts.push(`ошибок: ${result.invalid.length}`);
-    toast(parts.join(", ") || "Ссылки не добавлены", result.invalid.length ? "error" : "default");
+    toast(parts.join(", ") || "Ссылка не добавлена", result.invalid.length ? "error" : "default");
   } catch (error) {
-    $("#importError").textContent = error.message;
+    toast(error.message || "Не удалось добавить ссылку", "error");
+  } finally {
+    button.disabled = false;
   }
-}
-
-async function openImportModal() {
-  $("#importError").textContent = "";
-  $("#importUrls").value = "";
-  openModal("importModal");
-  try {
-    const text = await navigator.clipboard.readText();
-    const links = text.match(/https?:\/\/[^\s,;]+/g) || [];
-    if (links.length) {
-      $("#importUrls").value = links.join("\n");
-      toast("Ссылки вставлены из буфера");
-    }
-  } catch {
-    // Clipboard read requires a secure context; paste manually if unavailable.
-  }
-  $("#importUrls").focus();
 }
 
 async function createTask(event) {
@@ -659,36 +666,60 @@ function reviewScoreColor(score) {
   return `hsl(${hue} 75% 46%)`;
 }
 
+function segmentSeverity(segment, findings) {
+  const relevant = findings.filter((finding) => finding.start <= segment.end && finding.end >= segment.start);
+  if (!relevant.length) return "clean";
+  return relevant.some((finding) => Number(finding.z_score || 0) >= 3) ? "critical" : "warning";
+}
+
 function reviewSegmentsHTML() {
   const segments = state.review.job?.segments || [];
+  const findings = state.review.job?.findings || [];
   if (!segments.length) {
     return `<div class="review-clean">Фрагменты ещё готовятся.</div>`;
   }
-  return segments.map((segment) => `
-    <button class="review-segment ${segment.index === state.review.index ? "active" : ""}" data-review-seg="${segment.index}" type="button">
+  return segments.map((segment) => {
+    const severity = segmentSeverity(segment, findings);
+    return `
+    <button class="review-segment ${severity} ${segment.index === state.review.index ? "active" : ""}" data-review-seg="${segment.index}" type="button">
       <b>Фрагмент ${segment.index}</b>
-      <small><span>${reviewClock(segment.start)}–${reviewClock(segment.end)}</span><span class="review-score ${reviewScoreClass(segment.max_score)}">${Number(segment.max_score).toFixed(3)}</span></small>
-    </button>`).join("");
+      <small><span>${reviewClock(segment.start)}–${reviewClock(segment.end)}</span><span class="review-score">${severity === "critical" ? "критический сигнал" : severity === "warning" ? "проверить" : "чисто"}</span></small>
+    </button>`;
+  }).join("");
 }
 
 function reviewTimelineHTML() {
   const segments = state.review.job?.segments || [];
-  return segments.map((segment) => `
-    <button data-review-seg="${segment.index}" title="Фрагмент ${segment.index}: ${reviewClock(segment.start)}–${reviewClock(segment.end)} · score ${Number(segment.max_score).toFixed(3)}"
-      class="${segment.index === state.review.index ? "active" : ""}"
-      style="background:${reviewScoreColor(segment.max_score)}"></button>`).join("");
+  const findings = state.review.job?.findings || [];
+  return segments.map((segment) => {
+    const severity = segmentSeverity(segment, findings);
+    return `<button data-review-seg="${segment.index}" title="Фрагмент ${segment.index}: ${reviewClock(segment.start)}–${reviewClock(segment.end)} · ${severity === "clean" ? "сигналов нет" : severity === "critical" ? "критический сигнал" : "проверить"}" class="${severity} ${segment.index === state.review.index ? "active" : ""}"></button>`;
+  }).join("");
+}
+
+function localizedBoxesHTML() {
+  const segments = state.review.job?.segments || [];
+  const boxes = segments.flatMap((segment) => (segment.boxes || []).map((box) => ({ ...box, segment: segment.index })));
+  if (!boxes.length) return "";
+  return `<div class="localized-boxes">${boxes.slice(0, 20).map((box, index) => `
+    <button class="localized-box" data-review-seg="${box.segment}" type="button">
+      <b>Зона ${index + 1}</b>
+      <small><span>площадь ${(Number(box.area_ratio || 0) * 100).toFixed(2)}%</span><span>устойчивость ${Math.round(Number(box.persistence || 0) * 100)}%</span></small>
+      <small><span>масштабы ${(box.periods || []).join("/") || "—"}</span><span>контраст ${Number(box.texture_contrast || 0).toFixed(2)}</span></small>
+    </button>`).join("")}</div>`;
 }
 
 function reviewFindingsHTML() {
   const findings = state.review.job?.findings || [];
-  if (!findings.length) {
-    return `<div class="review-clean">Явных пиков blockdetect нет. Это не значит, что блоков нет: смотри фрагменты вручную.</div>`;
+  const boxes = localizedBoxesHTML();
+  if (!findings.length && !boxes) {
+    return `<div class="review-clean">Сигналов для проверки нет. Это не подтверждает отсутствие артефактов.</div>`;
   }
-  return findings.map((finding, index) => `
-    <button class="review-finding ${esc(finding.level)}" data-review-find="${index}" type="button">
-      <b>${finding.level === "high" ? "Сильный сигнал" : "Проверить зону"}</b>
-      <small><span>источник ${reviewTimeWithMs(finding.time)}</span><span class="review-score ${reviewScoreClass(finding.score)}">${Number(finding.score).toFixed(3)}</span></small>
-    </button>`).join("");
+  return `${findings.map((finding, index) => `
+    <button class="review-finding ${esc(finding.status || "candidate")}" data-review-find="${index}" type="button">
+      <b>Сигнал: ${esc(finding.type || "артефакт")}</b>
+      <small><span>${reviewTimeWithMs(finding.start)}–${reviewTimeWithMs(finding.end)}</span><span class="review-score">z=${Number(finding.z_score || 0).toFixed(1)}</span></small>
+    </button>`).join("")}${boxes}`;
 }
 
 function renderReview() {
@@ -759,6 +790,12 @@ async function openReview(candidateId) {
   clearInterval(state.review.timer);
   const video = $("#reviewVideo");
   video.pause();
+  video.volume = 0.3;
+  $("#reviewSpeed").value = "0.25";
+  $("#reviewSeek").value = "0";
+  $("#reviewVolume").value = "30";
+  $("#reviewVolumeValue").textContent = "30%";
+  video.playbackRate = 0.25;
   video.removeAttribute("src");
   video.load();
   state.review.open = true;
@@ -816,9 +853,13 @@ function selectReviewSegment(index, seek = 0) {
   const video = $("#reviewVideo");
   const wasPlaying = !video.paused;
   video.src = segment.url;
-  video.playbackRate = Number($("#reviewSpeed").value) || 1;
+  video.playbackRate = Number($("#reviewSpeed").value) || 0.25;
+  video.volume = Number($("#reviewVolume").value || 30) / 100;
   video.load();
   video.onloadedmetadata = () => {
+    // Chromium may restore the element default (1x) after a new src/load.
+    video.playbackRate = Number($("#reviewSpeed").value) || 0.25;
+    video.volume = Number($("#reviewVolume").value || 30) / 100;
     video.currentTime = Math.max(0, Math.min(video.duration || 0, seek > 0 ? seek : 0.05));
     renderBoxes();
     if (wasPlaying) video.play().catch(() => {});
@@ -842,7 +883,11 @@ function renderBoxes() {
   ctx.clearRect(0, 0, rect.width, rect.height);
   const vw = video.videoWidth;
   const vh = video.videoHeight;
-  const boxes = state.review.segment?.boxes || [];
+  const sourceTime = Number(state.review.segment?.start || 0) + Number(video.currentTime || 0);
+  const boxes = (state.review.segment?.boxes || []).filter((box) => {
+    if (box.start == null || box.end == null) return false;
+    return sourceTime >= Number(box.start) && sourceTime <= Number(box.end);
+  });
   if (!vw || !vh || !boxes.length) return;
   const scale = Math.min(rect.width / vw, rect.height / vh);
   const dw = vw * scale;
@@ -854,9 +899,9 @@ function renderBoxes() {
     const y = oy + box.y * dh;
     const w = box.w * dw;
     const h = box.h * dh;
-    ctx.fillStyle = "rgba(255, 82, 92, .12)";
+    ctx.fillStyle = "rgba(255, 190, 64, .12)";
     ctx.fillRect(x, y, w, h);
-    ctx.strokeStyle = "rgba(255, 82, 92, .95)";
+    ctx.strokeStyle = "rgba(255, 190, 64, .92)";
     ctx.lineWidth = 2;
     ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
   }
@@ -869,15 +914,19 @@ function updateReviewTime() {
   const local = Math.min(video.currentTime || 0, Number(segment.end) - Number(segment.start));
   $("#reviewTime").textContent = `${reviewClock(local)} / ${reviewClock(Number(segment.end) - Number(segment.start))}`;
   $("#reviewSourceTime").textContent = `источник: ${reviewTimeWithMs(Number(segment.start) + local)}`;
+  const seek = $("#reviewSeek");
+  if (seek && video.duration) seek.value = String(Math.round((video.currentTime / video.duration) * 1000));
 }
 
 function jumpToFinding(index) {
   const findings = state.review.job?.findings || [];
   const finding = findings[Number(index)];
   if (!finding) return;
-  const segment = state.review.job.segments.find((item) => item.index === finding.segment);
+  const target = Number(finding.peak ?? finding.start ?? 0);
+  const segment = state.review.job.segments.find((item) => target >= item.start && target <= item.end)
+    || state.review.job.segments.find((item) => item.index === finding.segment);
   if (!segment) return;
-  selectReviewSegment(finding.segment, Math.max(0, finding.time - Number(segment.start)));
+  selectReviewSegment(segment.index, Math.max(0, target - Number(segment.start)));
   const video = $("#reviewVideo");
   setTimeout(() => { video.pause(); updateReviewTime(); }, 80);
 }
@@ -954,9 +1003,10 @@ $("#searchInput").addEventListener("input", (event) => {
     try { await loadCandidates({ keepSelection: false }); } catch (error) { toast(error.message, "error"); }
   }, 250);
 });
-$("#addCandidateBtn").addEventListener("click", openImportModal);
-$("#importForm").addEventListener("submit", importCandidate);
+$("#addCandidateBtn").addEventListener("click", addCandidateFromClipboard);
 $("#openSettings").addEventListener("click", () => {
+  $$(".rail-btn").forEach((item) => item.classList.remove("active"));
+  $("#openSettings").classList.add("active");
   fillSettingsForm();
   openModal("settingsModal");
 });
@@ -992,8 +1042,10 @@ $("#reviewTimeline").addEventListener("click", (event) => {
   if (button) selectReviewSegment(button.dataset.reviewSeg);
 });
 $("#reviewFindings").addEventListener("click", (event) => {
-  const button = event.target.closest("[data-review-find]");
-  if (button) jumpToFinding(button.dataset.reviewFind);
+  const findingButton = event.target.closest("[data-review-find]");
+  if (findingButton) return jumpToFinding(findingButton.dataset.reviewFind);
+  const boxButton = event.target.closest(".localized-box[data-review-seg]");
+  if (boxButton) selectReviewSegment(boxButton.dataset.reviewSeg);
 });
 $("#reviewPrev").addEventListener("click", () => selectReviewSegment(Math.max(1, state.review.index - 1)));
 $("#reviewNext").addEventListener("click", () => {
@@ -1007,7 +1059,19 @@ $("#reviewPlay").addEventListener("click", async () => {
   else video.pause();
 });
 $("#reviewSpeed").addEventListener("change", (event) => {
-  $("#reviewVideo").playbackRate = Number(event.target.value) || 1;
+  $("#reviewVideo").playbackRate = Number(event.target.value) || 0.25;
+});
+$("#reviewSeek").addEventListener("input", (event) => {
+  const video = $("#reviewVideo");
+  if (!video.duration) return;
+  video.currentTime = (Number(event.target.value) / 1000) * video.duration;
+  updateReviewTime();
+  renderBoxes();
+});
+$("#reviewVolume").addEventListener("input", (event) => {
+  const value = Number(event.target.value) || 0;
+  $("#reviewVideo").volume = value / 100;
+  $("#reviewVolumeValue").textContent = `${value}%`;
 });
 $("#reviewStepBack").addEventListener("click", () => stepReviewFrame(-1));
 $("#reviewStepForward").addEventListener("click", () => stepReviewFrame(1));

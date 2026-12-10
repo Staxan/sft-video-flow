@@ -17,7 +17,7 @@ def test_health(client):
     response = client.get("/api/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
-    assert response.json()["version"] == "0.3.0"
+    assert response.json()["version"] == "0.4.0"
 
 
 def test_review_requires_candidate(client):
@@ -88,11 +88,17 @@ def test_settings_roundtrip(client):
         "display_name": "Тест",
         "per_channel_limit": 7,
         "theme": "dark",
+        "max_review_minutes": 120,
+        "artifact_sensitivity": "high",
+        "cache_retention_days": 90,
     })
     assert response.status_code == 200
     assert response.json()["display_name"] == "Тест"
     assert response.json()["per_channel_limit"] == "7"
     assert response.json()["theme"] == "dark"
+    assert response.json()["max_review_minutes"] == "120"
+    assert response.json()["artifact_sensitivity"] == "high"
+    assert response.json()["cache_retention_days"] == "90"
 
 
 def test_stats_counts(client):

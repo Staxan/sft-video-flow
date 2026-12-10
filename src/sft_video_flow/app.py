@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
@@ -56,6 +57,9 @@ class SettingsUpdate(BaseModel):
     timezone: str | None = None
     automation_mode: str | None = None
     language: str | None = None
+    max_review_minutes: int | str | None = None
+    artifact_sensitivity: str | None = None
+    cache_retention_days: int | str | None = None
 
 
 class TaskCreate(BaseModel):
@@ -82,7 +86,18 @@ def create_app(config: AppConfig | dict[str, Any] | None = None) -> FastAPI:
     if cfg.demo:
         seed_demo(db)
     repo = Repository(db)
-    reviews = ReviewManager(cfg.reviews_dir, on_complete=repo.save_review)
+    stored_settings = repo.get_settings()
+    try:
+        max_review_minutes = max(1, int(stored_settings.get("max_review_minutes", "5")))
+    except ValueError:
+        max_review_minutes = 5
+    sensitivity = stored_settings.get("artifact_sensitivity", os.environ.get("KADR_ARTIFACT_SENSITIVITY", "standard"))
+    reviews = ReviewManager(
+        cfg.reviews_dir,
+        on_complete=repo.save_review,
+        sensitivity=sensitivity,
+    )
+    reviews.max_duration_seconds = max_review_minutes * 60
 
     static_dir = Path(__file__).parent / "web" / "static"
     app = FastAPI(title="КАДР (KADR)", version=__version__)
@@ -273,7 +288,13 @@ def create_app(config: AppConfig | dict[str, Any] | None = None) -> FastAPI:
     @app.put("/api/settings")
     async def update_settings(payload: SettingsUpdate):
         values = {key: value for key, value in payload.model_dump().items() if value is not None}
-        return repo.update_settings(values)
+        result = repo.update_settings(values)
+        try:
+            reviews.max_duration_seconds = max(1, int(result.get("max_review_minutes", "5"))) * 60
+        except ValueError:
+            reviews.max_duration_seconds = 5 * 60
+        reviews.sensitivity = result.get("artifact_sensitivity", "standard")
+        return result
 
     @app.get("/api/tasks")
     async def list_tasks():

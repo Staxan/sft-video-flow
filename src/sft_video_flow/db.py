@@ -104,6 +104,9 @@ DEFAULT_SETTINGS = {
     "timezone": "Europe/Moscow",
     "automation_mode": "assisted",
     "language": "ru",
+    "max_review_minutes": "5",
+    "artifact_sensitivity": "standard",
+    "cache_retention_days": "30",
 }
 
 
