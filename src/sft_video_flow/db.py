@@ -36,6 +36,13 @@ CREATE TABLE IF NOT EXISTS candidates (
   checks_json TEXT NOT NULL DEFAULT '[]',
   note TEXT,
   source_task_id TEXT,
+  source_type TEXT NOT NULL DEFAULT 'platform',
+  original_url TEXT,
+  file_path TEXT,
+  filename TEXT,
+  download_status TEXT,
+  download_progress REAL,
+  download_error TEXT,
   date_done TEXT,
   stage_changed_at TEXT,
   created_at TEXT NOT NULL,
@@ -147,6 +154,17 @@ class Database:
                 conn.execute(
                     "UPDATE candidates SET stage_changed_at = COALESCE(date_done, updated_at, created_at)"
                 )
+            for column, definition in {
+                "source_type": "TEXT NOT NULL DEFAULT 'platform'",
+                "original_url": "TEXT",
+                "file_path": "TEXT",
+                "filename": "TEXT",
+                "download_status": "TEXT",
+                "download_progress": "REAL",
+                "download_error": "TEXT",
+            }.items():
+                if column not in columns:
+                    conn.execute(f"ALTER TABLE candidates ADD COLUMN {column} {definition}")
             # The separate anti-duplicate and manual-review tabs were removed.
             conn.execute("UPDATE candidates SET stage = 'new' WHERE stage = 'anti'")
             conn.execute("UPDATE candidates SET stage = 'done' WHERE stage = 'verify'")

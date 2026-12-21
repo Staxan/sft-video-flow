@@ -76,6 +76,27 @@ class Repository:
         self.db = db
 
     # Candidates ---------------------------------------------------------
+    def create_local_candidate(self, file_path: str, filename: str) -> dict[str, Any]:
+        now = utc_now()
+        candidate_id = "c_" + uuid.uuid4().hex[:12]
+        local_url = f"local://{candidate_id}"
+        with self.db.connect() as conn:
+            conn.execute(
+                """INSERT INTO candidates(
+                   id, canonical_url, provider, provider_video_id, title, category,
+                   stage, duplicate_status, analysis_status, flags_json, checks_json,
+                   source_type, file_path, filename, download_status,
+                   created_at, updated_at, stage_changed_at
+                ) VALUES (?, ?, 'local', ?, ?, 'Без категории', 'new', 'unchecked',
+                   'not_started', '[]', ?, 'local_upload', ?, ?, 'downloaded', ?, ?, ?)""",
+                (candidate_id, local_url, candidate_id, filename, '["Локальный файл"]',
+                 file_path, filename, now, now, now),
+            )
+            audit(conn, "candidate", candidate_id, "local_file_uploaded", {"filename": filename})
+            return row_to_candidate(conn.execute(
+                "SELECT * FROM candidates WHERE id = ?", (candidate_id,)
+            ).fetchone())
+
     def list_candidates(
         self,
         stage: str | None = None,

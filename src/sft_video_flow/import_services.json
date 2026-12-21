@@ -1,0 +1,8 @@
+[
+  {"provider":"youtube","name":"YouTube","hosts":["youtube.com","*.youtube.com","youtu.be"]},
+  {"provider":"vk","name":"VK Видео","hosts":["vk.com","*.vk.com","vkvideo.ru","*.vkvideo.ru"]},
+  {"provider":"vimeo","name":"Vimeo","hosts":["vimeo.com","*.vimeo.com"]},
+  {"provider":"rutube","name":"Rutube","hosts":["rutube.ru","*.rutube.ru"]},
+  {"provider":"dailymotion","name":"Dailymotion","hosts":["dailymotion.com","*.dailymotion.com","dai.ly"]},
+  {"provider":"tiktok","name":"TikTok","hosts":["tiktok.com","*.tiktok.com"]}
+]

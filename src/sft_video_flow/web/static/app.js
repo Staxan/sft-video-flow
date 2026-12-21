@@ -23,7 +23,9 @@ const state = {
   tasks: [],
   pendingTheme: null,
   loading: false,
-  version: "0.5.0",
+  version: "0.6.0",
+  downloadTimer: null,
+  downloadBusy: new Set(),
   review: {
     open: false,
     job: null,
@@ -173,8 +175,10 @@ function rowActions(item) {
   const blocks = `<button class="btn icon" data-action="review" data-id="${item.id}" title="Проверить блоки">${icon("scan")}</button>`;
   const reject = `<button class="btn danger icon" data-action="move" data-stage="rejected" data-id="${item.id}" title="Удалить">×</button>`;
   const back = `<button class="btn" data-action="move" data-stage="new" data-id="${item.id}">Вернуть</button>`;
+  const mediaAction = item.source_type === "local_upload" && item.download_status === "downloaded"
+    ? `<button class="btn" data-action="media" data-id="${item.id}">Смотреть</button>` : "";
   if (state.tab === "new") {
-    return `${copy}${blocks}<button class="btn primary" data-action="move" data-stage="done" data-id="${item.id}">Дальше</button>${reject}`;
+    return `${copy}${blocks}${mediaAction}<button class="btn primary" data-action="move" data-stage="done" data-id="${item.id}">Дальше</button>${reject}`;
   }
   if (state.tab === "done") {
     return `${back}${reject}`;
@@ -199,13 +203,19 @@ function channelHref(item) {
 
 function rowHTML(item) {
   const flags = (item.flags || []).slice(0, 2);
-  const title = `<a href="${esc(item.canonical_url)}" target="_blank" rel="noopener">${esc(item.title)}</a>`;
+  const originalUrl = item.original_url || item.canonical_url || "";
+  const title = item.source_type === "local_upload" || !originalUrl
+    ? `<span class="row-plain-title">${esc(item.title || item.filename || "Загруженное видео")}</span>`
+    : `<a href="${esc(originalUrl)}" target="_blank" rel="noopener">${esc(item.title || originalUrl)}</a>`;
   const thumb = `<div class="thumb" style="background-image:url('${esc(item.thumbnail_url || "")}')"></div>`;
   const channelUrl = channelHref(item);
   const channel = channelUrl
     ? `<a href="${esc(channelUrl)}" target="_blank" rel="noopener">${esc(item.channel_name || "Канал")}</a>`
     : esc(item.channel_name || "Не указан");
   const added = formatAddedTime(item.created_at);
+  const downloadState = item.download_status === "downloaded" ? `<span class="tag green">Скачано</span>`
+    : ["queued", "downloading"].includes(item.download_status) ? `<span class="tag blue">${item.download_status === "queued" ? "В очереди" : `Скачивание ${Math.round(item.download_progress || 0)}%`}</span>`
+      : item.download_status === "failed" ? `<span class="tag red" title="${esc(item.download_error || "")}">Ошибка скачивания</span>` : "";
   return `<article class="row ${state.selectedId === item.id ? "selected" : ""}" data-id="${item.id}">
     <div class="row-main">
       ${thumb}
@@ -216,6 +226,7 @@ function rowHTML(item) {
           ${item.resolution_label ? `<span class="sep"></span><span>${esc(item.resolution_label)}</span>` : ""}
           ${added ? `<span class="sep"></span><span>в ${added}</span>` : ""}
           ${blocksBadge(item)}
+          ${downloadState}
           ${flags.map((flag) => `<span class="tag ${tagClass(flag)}">${esc(flag)}</span>`).join("")}
         </div>
       </div>
@@ -311,7 +322,8 @@ function inspectorHTML() {
     return `<div class="inspect-top"><h2>Карточка видео</h2></div>
       <div class="empty" style="padding:38px 15px"><b>Ничего не выбрано</b>Выбери ссылку слева.</div>`;
   }
-  const copyAction = item.stage === "new"
+  const originalUrl = item.original_url || item.canonical_url || "";
+  const copyAction = item.stage === "new" && originalUrl
     ? `<button class="btn" data-action="copy" data-id="${item.id}">${icon("copy")} Копировать</button>`
     : "";
   const blocksAction = item.stage === "new"
@@ -332,16 +344,19 @@ function inspectorHTML() {
     : esc(item.channel_name || "Канал не указан");
   const addedLabel = item.created_at ? new Date(item.created_at).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" }) : "неизвестно";
   const zones = item.report?.findings?.length || 0;
+  const importAction = item.source_type === "local_upload" && item.download_status === "downloaded"
+    ? `<button class="btn" data-action="media" data-id="${item.id}">Смотреть</button>` : "";
+  const downloadInfo = item.download_status === "failed" ? `<p class="download-error">${esc(item.download_error || "Не удалось скачать видео")}</p>` : "";
   return `<div class="inspect-top"><h2>Карточка видео</h2><button class="kebab" aria-label="Меню">···</button></div>
     <div class="inspect-thumb" style="background-image:url('${esc(item.thumbnail_url || "")}')"></div>
-    <a class="inspect-title" href="${esc(item.canonical_url)}" target="_blank" rel="noopener">${esc(item.title)}</a>
-    <div class="inspect-sub">${channelLine} · ${esc(item.category)}<br>${esc(item.duration)} · ${esc(item.resolution_label || "разрешение неизвестно")}<br>Добавлено ${esc(addedLabel)}</div>
+    ${originalUrl ? `<a class="inspect-title" href="${esc(originalUrl)}" target="_blank" rel="noopener">${esc(item.title || originalUrl)}</a>` : `<div class="inspect-title">${esc(item.title || item.filename || "Загруженное видео")}</div>`}
+    <div class="inspect-sub">${channelLine} · ${esc(item.category || "Без категории")}<br>${esc(item.duration || "Длительность неизвестна")} · ${esc(item.resolution_label || "разрешение неизвестно")}<br>Добавлено ${esc(addedLabel)}${item.filename ? `<br>Файл: ${esc(item.filename)}` : ""}</div>
     <div class="meta-strip">
       <span class="tag blue">${esc(STAGE_LABELS[item.stage] || item.stage)}</span>
       ${blocksBadge(item)}
       ${(item.flags || []).map((flag) => `<span class="tag ${tagClass(flag)}">${esc(flag)}</span>`).join("")}
     </div>
-    <div class="inspect-actions">${copyAction}${blocksAction}${nextAction}${backAction}${rejectAction}</div>
+    <div class="inspect-actions">${copyAction}${importAction}${blocksAction}${nextAction}${backAction}${rejectAction}</div>${downloadInfo}
     <div class="section-rule"></div>
     <div class="section-label">Первичные проверки</div>
     ${checksHTML(item)}
@@ -568,51 +583,180 @@ function clipboardUrls(text) {
   return [...new Set(matches.map((url) => url.replace(/[)\]}>,.!?]+$/g, "")))];
 }
 
+function isHttpUrl(value) {
+  try { return ["http:", "https:"].includes(new URL(value).protocol); } catch { return false; }
+}
+
+function resetImportForm(url = "") {
+  $("#importUrl").value = url;
+  $("#importError").textContent = "";
+  $("#importSubmit").disabled = false;
+  $("#importChooseFile").disabled = false;
+}
+
+function openImportModal(url = "", reason = "") {
+  resetImportForm(url);
+  if (reason) $("#importHelp").textContent = reason;
+  openModal("importModal");
+}
+
+async function refreshQueueAfterImport(id = null) {
+  state.tab = "new";
+  state.page = 1;
+  state.period = "all";
+  state.selectedId = id;
+  await refreshStats();
+  await loadCandidates({ keepSelection: false });
+  if (id && state.candidates.some((item) => item.id === id)) {
+    state.selectedId = id;
+    render();
+  }
+}
+
+async function classifyUrl(url) {
+  return api("/api/import/classify", { method: "POST", body: JSON.stringify({ url }) });
+}
+
+function showImportError(error) {
+  $("#importError").textContent = error.message || "Не удалось добавить видео";
+}
+
+async function importUrl(url) {
+  const classification = await classifyUrl(url);
+  if (classification.kind === "platform") {
+    const result = await api("/api/candidates/bulk", { method: "POST", body: JSON.stringify({ urls: [url] }) });
+    const first = result.created?.[0];
+    await refreshQueueAfterImport(first?.id || null);
+    const parts = [];
+    if (result.created?.length) parts.push(`добавлено: ${result.created.length}`);
+    if (result.duplicates?.length) parts.push(`уже в базе: ${result.duplicates.length}`);
+    if (result.invalid?.length) parts.push(`ошибок: ${result.invalid.length}`);
+    toast(parts.join(", ") || "Ссылка не добавлена", result.invalid?.length ? "error" : "default");
+    return;
+  }
+  const candidate = await api("/api/candidates", { method: "POST", body: JSON.stringify({ url }) });
+  await refreshQueueAfterImport(candidate.id);
+  toast("Добавлено в Новые");
+}
+
+function uploadVideo(file) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `/api/import/upload?filename=${encodeURIComponent(file.name)}`);
+    xhr.upload.addEventListener("progress", (event) => {
+      if (event.lengthComputable) toast(`Загрузка файла: ${Math.round(event.loaded / event.total * 100)}%`);
+    });
+    xhr.addEventListener("load", () => {
+      let payload = null;
+      try { payload = JSON.parse(xhr.responseText); } catch {}
+      if (xhr.status >= 200 && xhr.status < 300) resolve(payload);
+      else reject(new Error(payload?.detail || `Ошибка загрузки (${xhr.status})`));
+    });
+    xhr.addEventListener("error", () => reject(new Error("Не удалось загрузить файл")));
+    xhr.send(file);
+  });
+}
+
+async function importFile(file) {
+  if (!file) return;
+  const button = $("#addCandidateBtn");
+  button.disabled = true;
+  try {
+    const candidate = await uploadVideo(file);
+    await refreshQueueAfterImport(candidate.id);
+    toast("Файл добавлен в Новые");
+  } catch (error) {
+    toast(error.message || "Не удалось загрузить файл", "error");
+  } finally {
+    button.disabled = false;
+    $("#videoFileInput").value = "";
+  }
+}
+
 async function addCandidateFromClipboard() {
   const button = $("#addCandidateBtn");
   if (button.disabled) return;
   button.disabled = true;
   try {
-    if (!window.isSecureContext || !navigator.clipboard?.readText) {
-      throw new Error("Буфер обмена доступен только через http://127.0.0.1:8766. Открой КАДР на Windows 11 по этому адресу.");
+    let clipboardText = "";
+    let clipboardAvailable = Boolean(window.isSecureContext && navigator.clipboard?.readText);
+    if (clipboardAvailable) {
+      try { clipboardText = await navigator.clipboard.readText(); }
+      catch { clipboardAvailable = false; }
     }
-    let clipboardText;
-    try {
-      clipboardText = await navigator.clipboard.readText();
-    } catch {
-      throw new Error("Нет доступа к буферу обмена. Разреши его в браузере и нажми «Добавить» ещё раз.");
-    }
-    const urls = clipboardUrls(clipboardText);
-    if (!urls.length) {
-      toast("В буфере нет ссылки YouTube или VK Video", "error");
+    const url = clipboardUrls(clipboardText)[0];
+    if (url && isHttpUrl(url)) {
+      const classification = await classifyUrl(url);
+      if (classification.kind === "platform") {
+        await importUrl(url);
+      } else {
+        openImportModal(url, "Ссылка не относится к поддерживаемым платформам. Проверь её перед добавлением.");
+      }
       return;
     }
-
-    const result = await api("/api/candidates/bulk", {
-      method: "POST",
-      body: JSON.stringify({ urls }),
-    });
-    const firstId = result.created[0]?.id || null;
-    state.tab = "new";
-    state.page = 1;
-    state.selectedId = null;
-    await refreshStats();
-    await loadCandidates({ keepSelection: false });
-    if (firstId && state.candidates.some((item) => item.id === firstId)) {
-      state.selectedId = firstId;
-      render();
+    if (!clipboardAvailable) {
+      openImportModal("", "Нет доступа к буферу обмена. Вставь ссылку вручную или выбери файл.");
+      return;
     }
-
-    const parts = [];
-    if (result.created.length) parts.push(`добавлено: ${result.created.length}`);
-    if (result.duplicates.length) parts.push(`уже в базе: ${result.duplicates.length}`);
-    if (result.invalid.length) parts.push(`ошибок: ${result.invalid.length}`);
-    toast(parts.join(", ") || "Ссылка не добавлена", result.invalid.length ? "error" : "default");
+    $("#videoFileInput").click();
   } catch (error) {
-    toast(error.message || "Не удалось добавить ссылку", "error");
+    toast(error.message || "Не удалось проверить буфер обмена", "error");
   } finally {
     button.disabled = false;
   }
+}
+
+async function submitImport(event) {
+  event.preventDefault();
+  const url = $("#importUrl").value.trim();
+  if (!isHttpUrl(url)) { showImportError(new Error("Укажи ссылку http(s)://")); return; }
+  const submit = $("#importSubmit");
+  if (submit.disabled) return;
+  submit.disabled = true;
+  $("#importError").textContent = "";
+  try {
+    await importUrl(url);
+    closeModal("importModal");
+  } catch (error) { showImportError(error); }
+  finally { submit.disabled = false; }
+}
+
+async function downloadCandidate(id) {
+  if (state.downloadBusy.has(id)) return;
+  state.downloadBusy.add(id);
+  try {
+    await api(`/api/candidates/${id}/download`, { method: "POST" });
+    toast("Скачивание запланировано");
+    await loadCandidates();
+    startDownloadPolling();
+  } catch (error) { toast(error.message, "error"); }
+  finally { state.downloadBusy.delete(id); }
+}
+
+function activeDownloads() {
+  return state.candidates.some((item) => ["queued", "downloading"].includes(item.download_status));
+}
+
+function startDownloadPolling() {
+  if (state.downloadTimer || !activeDownloads()) return;
+  state.downloadTimer = setInterval(async () => {
+    try { await loadCandidates(); } catch (error) { toast(error.message, "error"); }
+    if (!activeDownloads()) { clearInterval(state.downloadTimer); state.downloadTimer = null; }
+  }, 1500);
+}
+
+async function openCandidateMedia(id) {
+  const item = state.candidates.find((candidate) => candidate.id === id);
+  if (!item) return;
+  const url = `/api/candidates/${encodeURIComponent(id)}/media`;
+  $("#mediaTitle").textContent = item.title || item.filename || "Видео";
+  $("#candidatePlayer").src = url;
+  const original = item.original_url || item.canonical_url || "";
+  $("#originalSourceLink").hidden = !original;
+  $("#originalSourceLink").href = original || "#";
+  $("#downloadMediaLink").href = url;
+  $("#downloadMediaLink").download = item.filename || `${item.id}.mp4`;
+  openModal("mediaModal");
 }
 
 async function createTask(event) {
@@ -951,6 +1095,8 @@ $("#list").addEventListener("click", async (event) => {
     if (action.dataset.action === "copy") return copyCandidate(id);
     if (action.dataset.action === "move") return moveCandidate(id, action.dataset.stage);
     if (action.dataset.action === "review") return openReview(id);
+
+    if (action.dataset.action === "media") return openCandidateMedia(id);
   }
   if (row) {
     state.selectedId = row.dataset.id;
@@ -1004,6 +1150,9 @@ $("#searchInput").addEventListener("input", (event) => {
   }, 250);
 });
 $("#addCandidateBtn").addEventListener("click", addCandidateFromClipboard);
+$("#importForm").addEventListener("submit", submitImport);
+$("#importChooseFile").addEventListener("click", () => $("#videoFileInput").click());
+$("#videoFileInput").addEventListener("change", (event) => importFile(event.target.files[0]));
 $("#openSettings").addEventListener("click", () => {
   $$(".rail-btn").forEach((item) => item.classList.remove("active"));
   $("#openSettings").classList.add("active");
@@ -1025,6 +1174,7 @@ $("#themeToggle").addEventListener("click", async () => {
 $("#newTaskBtn").addEventListener("click", () => openModal("taskModal"));
 $("#taskForm").addEventListener("submit", createTask);
 $$("[data-close]").forEach((element) => element.addEventListener("click", () => closeModal(element.dataset.close)));
+$("#candidatePlayer").addEventListener("error", () => toast("Не удалось воспроизвести локальный файл", "error"));
 
 $("#reviewClose").addEventListener("click", closeReview);
 $("#reviewCopy").addEventListener("click", async () => {

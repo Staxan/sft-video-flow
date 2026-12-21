@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from sft_video_flow.urls import InvalidVideoURL, normalize_video_url
+from sft_video_flow.urls import InvalidVideoURL, classify_url, normalize_video_url
 
 
 def test_youtube_watch_is_normalized():
@@ -34,5 +34,5 @@ def test_vk_playlist_is_normalized():
 
 
 def test_unknown_host_is_rejected():
-    with pytest.raises(InvalidVideoURL):
-        normalize_video_url("https://example.com/watch?v=A7kBN0rs1SI")
+    result = classify_url("https://example.com/watch?v=A7kBN0rs1SI")
+    assert result == {"kind": "direct_url", "provider": "direct"}

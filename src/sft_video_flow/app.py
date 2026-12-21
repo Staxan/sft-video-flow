@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import os
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -23,7 +24,7 @@ from .repository import (
     Repository,
 )
 from .review import ReviewManager
-from .urls import InvalidVideoURL
+from .urls import InvalidVideoURL, classify_url
 
 
 class CandidateCreate(BaseModel):
@@ -220,6 +221,45 @@ def create_app(config: AppConfig | dict[str, Any] | None = None) -> FastAPI:
             resolution_label=metadata.resolution_label if metadata else None,
             note=payload.note,
         )
+
+    @app.post("/api/import/classify")
+    async def classify_import(payload: CandidateCreate):
+        return classify_url(payload.url)
+
+    @app.post("/api/import/upload", status_code=201)
+    async def upload_import(request: Request, filename: str = "video"):
+        safe_name = Path(filename).name.strip().replace("\x00", "")
+        suffix = Path(safe_name).suffix.lower()
+        if not safe_name or suffix not in {
+            ".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".mpeg", ".mpg"
+        }:
+            raise HTTPException(415, "Выбери видеофайл поддерживаемого формата.")
+        upload_dir = cfg.media_dir / "uploads"
+        upload_dir.mkdir(parents=True, exist_ok=True)
+        candidate_id = "c_" + uuid.uuid4().hex[:12]
+        target = upload_dir / f"{candidate_id}{suffix}"
+        size = 0
+        try:
+            with target.open("wb") as stream:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > 4 * 1024 * 1024 * 1024:
+                        raise HTTPException(413, "Файл больше допустимого лимита 4 ГБ.")
+                    stream.write(chunk)
+            if size == 0:
+                raise HTTPException(400, "Файл пустой.")
+            return repo.create_local_candidate(str(target), safe_name)
+        except Exception:
+            target.unlink(missing_ok=True)
+            raise
+
+    @app.get("/api/candidates/{candidate_id}/media")
+    async def candidate_media(candidate_id: str):
+        item = repo.get_candidate(candidate_id)
+        path = item.get("file_path")
+        if not path or not Path(path).is_file():
+            raise HTTPException(404, "Локальный файл не найден.")
+        return FileResponse(path, filename=item.get("filename") or Path(path).name)
 
     @app.post("/api/candidates/bulk", status_code=201)
     async def create_candidates_bulk(payload: CandidateBulkCreate):

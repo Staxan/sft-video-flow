@@ -17,7 +17,28 @@ def test_health(client):
     response = client.get("/api/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
-    assert response.json()["version"] == "0.5.0"
+    assert response.json()["version"] == "0.6.0"
+
+
+def test_classify_youtube_import(client):
+    result = client.post("/api/import/classify", json={"url": "https://youtu.be/A7kBN0rs1SI"})
+    assert result.status_code == 200
+    assert result.json() == {"kind": "platform", "provider": "youtube"}
+
+
+def test_local_video_upload_and_media_readback(client):
+    uploaded = client.post(
+        "/api/import/upload?filename=sample.mp4",
+        content=b"sample-video-bytes",
+        headers={"content-type": "application/octet-stream"},
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    candidate = uploaded.json()
+    assert candidate["source_type"] == "local_upload"
+    assert candidate["download_status"] == "downloaded"
+    response = client.get(f"/api/candidates/{candidate['id']}/media")
+    assert response.status_code == 200
+    assert response.content == b"sample-video-bytes"
 
 
 def test_review_requires_candidate(client):
@@ -71,9 +92,9 @@ def test_bulk_import_splits_and_skips_duplicates(client):
     result = client.post("/api/candidates/bulk", json={"urls": raw})
     assert result.status_code == 201
     payload = result.json()
-    assert len(payload["created"]) == 1
+    assert len(payload["created"]) == 2
     assert payload["duplicates"] == ["https://youtu.be/A7kBN0rs1SI"]
-    assert len(payload["invalid"]) == 1
+    assert payload["invalid"] == []
 
 
 def test_duplicate_status_rejects_candidate(client):
