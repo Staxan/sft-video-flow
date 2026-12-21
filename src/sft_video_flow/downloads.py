@@ -32,8 +32,8 @@ class DownloadManager:
             classification = classify_url(item.get("original_url") or item["canonical_url"])
         except InvalidVideoURL as error:
             raise ValueError(str(error)) from error
-        if classification["kind"] != "platform":
-            raise ValueError("Скачивание доступно только для поддерживаемых видеоплатформ.")
+        if classification["kind"] not in {"platform", "direct_url"}:
+            raise ValueError("Этот тип ссылки нельзя скачать.")
         with self._lock:
             if candidate_id in self._active or item.get("download_status") in {"queued", "downloading"}:
                 return item
