@@ -23,7 +23,7 @@ const state = {
   tasks: [],
   pendingTheme: null,
   loading: false,
-  version: "0.6.0",
+  version: "0.7.0",
   downloadTimer: null,
   downloadBusy: new Set(),
   review: {
@@ -175,10 +175,12 @@ function rowActions(item) {
   const blocks = `<button class="btn icon" data-action="review" data-id="${item.id}" title="Проверить блоки">${icon("scan")}</button>`;
   const reject = `<button class="btn danger icon" data-action="move" data-stage="rejected" data-id="${item.id}" title="Удалить">×</button>`;
   const back = `<button class="btn" data-action="move" data-stage="new" data-id="${item.id}">Вернуть</button>`;
-  const mediaAction = item.source_type === "local_upload" && item.download_status === "downloaded"
+  const mediaAction = ["local_upload", "download"].includes(item.source_type) && item.download_status === "downloaded"
     ? `<button class="btn" data-action="media" data-id="${item.id}">Смотреть</button>` : "";
+  const downloadAction = item.stage === "new" && item.source_type !== "local_upload" && item.download_status !== "downloaded"
+    ? `<button class="btn" data-action="download" data-id="${item.id}" ${["queued", "downloading"].includes(item.download_status) ? "disabled" : ""}>${item.download_status === "failed" ? "Повторить" : "Скачать"}</button>` : "";
   if (state.tab === "new") {
-    return `${copy}${blocks}${mediaAction}<button class="btn primary" data-action="move" data-stage="done" data-id="${item.id}">Дальше</button>${reject}`;
+    return `${copy}${blocks}${downloadAction}${mediaAction}<button class="btn primary" data-action="move" data-stage="done" data-id="${item.id}">Дальше</button>${reject}`;
   }
   if (state.tab === "done") {
     return `${back}${reject}`;
@@ -344,8 +346,10 @@ function inspectorHTML() {
     : esc(item.channel_name || "Канал не указан");
   const addedLabel = item.created_at ? new Date(item.created_at).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" }) : "неизвестно";
   const zones = item.report?.findings?.length || 0;
-  const importAction = item.source_type === "local_upload" && item.download_status === "downloaded"
+  const importAction = ["local_upload", "download"].includes(item.source_type) && item.download_status === "downloaded"
     ? `<button class="btn" data-action="media" data-id="${item.id}">Смотреть</button>` : "";
+  const downloadAction = item.stage === "new" && item.source_type !== "local_upload" && item.download_status !== "downloaded"
+    ? `<button class="btn" data-action="download" data-id="${item.id}" ${["queued", "downloading"].includes(item.download_status) ? "disabled" : ""}>${item.download_status === "failed" ? "Повторить скачивание" : item.download_status === "queued" ? "В очереди" : item.download_status === "downloading" ? `Скачивание ${Math.round(item.download_progress || 0)}%` : "Скачать"}</button>` : "";
   const downloadInfo = item.download_status === "failed" ? `<p class="download-error">${esc(item.download_error || "Не удалось скачать видео")}</p>` : "";
   return `<div class="inspect-top"><h2>Карточка видео</h2><button class="kebab" aria-label="Меню">···</button></div>
     <div class="inspect-thumb" style="background-image:url('${esc(item.thumbnail_url || "")}')"></div>
@@ -356,7 +360,7 @@ function inspectorHTML() {
       ${blocksBadge(item)}
       ${(item.flags || []).map((flag) => `<span class="tag ${tagClass(flag)}">${esc(flag)}</span>`).join("")}
     </div>
-    <div class="inspect-actions">${copyAction}${importAction}${blocksAction}${nextAction}${backAction}${rejectAction}</div>${downloadInfo}
+    <div class="inspect-actions">${copyAction}${downloadAction}${importAction}${blocksAction}${nextAction}${backAction}${rejectAction}</div>${downloadInfo}
     <div class="section-rule"></div>
     <div class="section-label">Первичные проверки</div>
     ${checksHTML(item)}
@@ -589,6 +593,7 @@ function isHttpUrl(value) {
 
 function resetImportForm(url = "") {
   $("#importUrl").value = url;
+  $("#downloadAfterAdd").checked = false;
   $("#importError").textContent = "";
   $("#importSubmit").disabled = false;
   $("#importChooseFile").disabled = false;
@@ -621,22 +626,25 @@ function showImportError(error) {
   $("#importError").textContent = error.message || "Не удалось добавить видео";
 }
 
-async function importUrl(url) {
+async function importUrl(url, downloadAfterAdd = false) {
   const classification = await classifyUrl(url);
+  let candidate = null;
   if (classification.kind === "platform") {
     const result = await api("/api/candidates/bulk", { method: "POST", body: JSON.stringify({ urls: [url] }) });
-    const first = result.created?.[0];
-    await refreshQueueAfterImport(first?.id || null);
+    candidate = result.created?.[0] || null;
+    await refreshQueueAfterImport(candidate?.id || null);
     const parts = [];
     if (result.created?.length) parts.push(`добавлено: ${result.created.length}`);
     if (result.duplicates?.length) parts.push(`уже в базе: ${result.duplicates.length}`);
     if (result.invalid?.length) parts.push(`ошибок: ${result.invalid.length}`);
+    if (downloadAfterAdd && candidate) await downloadCandidate(candidate.id);
     toast(parts.join(", ") || "Ссылка не добавлена", result.invalid?.length ? "error" : "default");
     return;
   }
-  const candidate = await api("/api/candidates", { method: "POST", body: JSON.stringify({ url }) });
+  candidate = await api("/api/candidates", { method: "POST", body: JSON.stringify({ url }) });
   await refreshQueueAfterImport(candidate.id);
-  toast("Добавлено в Новые");
+  if (downloadAfterAdd) await downloadCandidate(candidate.id);
+  else toast("Добавлено в Новые");
 }
 
 function uploadVideo(file) {
@@ -686,12 +694,7 @@ async function addCandidateFromClipboard() {
     }
     const url = clipboardUrls(clipboardText)[0];
     if (url && isHttpUrl(url)) {
-      const classification = await classifyUrl(url);
-      if (classification.kind === "platform") {
-        await importUrl(url);
-      } else {
-        openImportModal(url, "Ссылка не относится к поддерживаемым платформам. Проверь её перед добавлением.");
-      }
+      openImportModal(url, "Проверь ссылку. При необходимости поставь галочку «Скачать».");
       return;
     }
     if (!clipboardAvailable) {
@@ -715,7 +718,7 @@ async function submitImport(event) {
   submit.disabled = true;
   $("#importError").textContent = "";
   try {
-    await importUrl(url);
+    await importUrl(url, $("#downloadAfterAdd").checked);
     closeModal("importModal");
   } catch (error) { showImportError(error); }
   finally { submit.disabled = false; }
@@ -1095,6 +1098,7 @@ $("#list").addEventListener("click", async (event) => {
     if (action.dataset.action === "copy") return copyCandidate(id);
     if (action.dataset.action === "move") return moveCandidate(id, action.dataset.stage);
     if (action.dataset.action === "review") return openReview(id);
+    if (action.dataset.action === "download") return downloadCandidate(id);
 
     if (action.dataset.action === "media") return openCandidateMedia(id);
   }
@@ -1114,6 +1118,8 @@ $("#inspector").addEventListener("click", (event) => {
   if (!action) return;
   if (action.dataset.action === "copy") copyCandidate(action.dataset.id);
   if (action.dataset.action === "review") openReview(action.dataset.id);
+  if (action.dataset.action === "download") downloadCandidate(action.dataset.id);
+  if (action.dataset.action === "media") openCandidateMedia(action.dataset.id);
 });
 $$(".tab").forEach((tab) => tab.addEventListener("click", () => selectTab(tab.dataset.tab)));
 $$(".period-chip").forEach((chip) => chip.addEventListener("click", async () => {

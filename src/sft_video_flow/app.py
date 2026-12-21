@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from . import __version__
 from .config import AppConfig
 from .db import Database, seed_demo
+from .downloads import DownloadManager
 from .metadata import fetch_youtube_metadata, split_urls
 from .repository import (
     CandidateConflict,
@@ -99,6 +100,7 @@ def create_app(config: AppConfig | dict[str, Any] | None = None) -> FastAPI:
         sensitivity=sensitivity,
     )
     reviews.max_duration_seconds = max_review_minutes * 60
+    downloads = DownloadManager(repo, cfg.media_dir)
 
     static_dir = Path(__file__).parent / "web" / "static"
     app = FastAPI(title="КАДР (KADR)", version=__version__)
@@ -106,6 +108,8 @@ def create_app(config: AppConfig | dict[str, Any] | None = None) -> FastAPI:
     app.state.db = db
     app.state.repo = repo
     app.state.reviews = reviews
+    app.state.downloads = downloads
+    app.router.on_shutdown.append(downloads.close)
     app.mount("/assets", StaticFiles(directory=static_dir), name="assets")
 
     @app.exception_handler(CandidateConflict)
@@ -252,6 +256,13 @@ def create_app(config: AppConfig | dict[str, Any] | None = None) -> FastAPI:
         except Exception:
             target.unlink(missing_ok=True)
             raise
+
+    @app.post("/api/candidates/{candidate_id}/download", status_code=202)
+    async def start_download(candidate_id: str):
+        try:
+            return downloads.start(candidate_id)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
 
     @app.get("/api/candidates/{candidate_id}/media")
     async def candidate_media(candidate_id: str):

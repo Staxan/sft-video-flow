@@ -158,6 +158,32 @@ class Repository:
             ).fetchall()
             return [{"id": row["id"], "url": row["canonical_url"]} for row in rows]
 
+    def update_download(
+        self,
+        candidate_id: str,
+        *,
+        status: str,
+        progress: float | None = None,
+        file_path: str | None = None,
+        filename: str | None = None,
+        error: str | None = None,
+    ) -> dict[str, Any]:
+        if status not in {"queued", "downloading", "downloaded", "failed"}:
+            raise ValueError("Неизвестный статус скачивания.")
+        with self.db.connect() as conn:
+            row = conn.execute("SELECT * FROM candidates WHERE id = ?", (candidate_id,)).fetchone()
+            if not row:
+                raise CandidateNotFound(candidate_id)
+            conn.execute(
+                """UPDATE candidates SET download_status = ?, download_progress = ?,
+                   file_path = COALESCE(?, file_path), filename = COALESCE(?, filename),
+                   download_error = ?, source_type = CASE WHEN ? = 'downloaded' THEN 'download' ELSE source_type END,
+                   updated_at = ? WHERE id = ?""",
+                (status, progress, file_path, filename, error, status, utc_now(), candidate_id),
+            )
+            updated = conn.execute("SELECT * FROM candidates WHERE id = ?", (candidate_id,)).fetchone()
+            return row_to_candidate(updated)
+
     def update_metadata(self, candidate_id: str, metadata: Any) -> dict[str, Any]:
         with self.db.connect() as conn:
             row = conn.execute("SELECT * FROM candidates WHERE id = ?", (candidate_id,)).fetchone()
