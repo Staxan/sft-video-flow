@@ -23,6 +23,8 @@ from .media import quality_options
 from .urls import classify_url
 
 MAX_REVIEW_SECONDS = 300
+REPORT_ZOOM_FACTOR = 2.0
+REPORT_MAX_ZOOM_BOXES = 6
 SEGMENT_SECONDS = 8.0
 MAX_SEGMENTS = 12
 GRID_COLS = 8
@@ -575,6 +577,86 @@ class ReviewManager:
         boxes.sort(key=lambda item: item["score"], reverse=True)
         return boxes[:5]
 
+    def shot_path(self, job_id: str, filename: str) -> Path | None:
+        if not re.fullmatch(r"seg_\d{2}_(orig|boxed|zoom)\.png", filename):
+            return None
+        path = self.root / job_id / "shots" / filename
+        return path if path.is_file() else None
+
+    def _render_segment_shots(
+        self,
+        job_id: str,
+        segment: dict[str, Any],
+        source_path: Path,
+        boxes: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Скриншоты сегмента: оригинал, кадр с красными рамками и zoom."""
+        shots_dir = self.root / job_id / "shots"
+        shots_dir.mkdir(parents=True, exist_ok=True)
+        shots: list[dict[str, Any]] = []
+        pid = segment.get("index")
+        if not pid or not source_path.is_file():
+            return shots
+        w, h = self._segment_size(source_path)
+        if w <= 0 or h <= 0:
+            return shots
+        first_frame = str(source_path)
+
+        def shot(kind: str, vf: str | None) -> None:
+            name = f"seg_{pid:02d}_{kind}.png"
+            target = shots_dir / name
+            command = [self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", first_frame, "-frames:v", "1"]
+            if vf:
+                command += ["-vf", vf]
+            command += ["-f", "image2", str(target)]
+            result = _run(command, source_path.parent, 60)
+            if result.returncode == 0 and target.is_file():
+                shots.append(
+                    {
+                        "kind": kind,
+                        "file": name,
+                        "url": f"/api/reviews/{job_id}/shots/{name}",
+                        "boxed": kind != "orig",
+                        "zoomed": kind == "zoom",
+                    }
+                )
+
+        shot("orig", None)
+        if boxes:
+            draw: list[str] = []
+            for box in boxes[:6]:
+                x = int(box["x"] * w)
+                y = int(box["y"] * h)
+                bw = max(4, int(box["w"] * w))
+                bh = max(4, int(box["h"] * h))
+                draw.append(f"drawbox=x={x}:y={y}:w={bw}:h={bh}:color=red@0.9:t=max(3\\,{max(3, w // 240)})")
+            shot("boxed", ",".join(draw))
+            box = boxes[0]
+            x = max(0, int(box["x"] * w))
+            y = max(0, int(box["y"] * h))
+            bw = max(8, min(w - x, int(box["w"] * w)))
+            bh = max(8, min(h - y, int(box["h"] * h)))
+            shot("zoom", f"crop={bw}:{bh}:{x}:{y},scale={bw * 2}:{bh * 2}:flags=neighbor")
+        return shots
+
+    def report(self, job_id: str) -> dict[str, Any]:
+        job = self.get(job_id) or {}
+        summary = job.get("artifact_summary") or {}
+        return {
+            "job_id": job_id,
+            "title": job.get("title"),
+            "url": job.get("url"),
+            "duration": job.get("duration"),
+            "status": job.get("status"),
+            "sensitivity": job.get("sensitivity"),
+            "summary": summary,
+            "verdict": summary.get("verdict"),
+            "exceeds_20_percent": summary.get("exceeds_20_percent"),
+            "findings": job.get("findings") or [],
+            "segments": job.get("segments") or [],
+            "shots": job.get("shots") or [],
+        }
+
     def _run(self, job_id: str, candidate: dict[str, Any], job_dir: Path) -> None:
         def note(message: str) -> None:
             try:
@@ -751,6 +833,21 @@ class ReviewManager:
                 timeline=timeline,
                 quality_options=quality_options(downloaded[0][3], self.ffprobe) if downloaded else [],
             )
+            # Сгенерировать скриншоты для отчёта
+            shots: list[dict[str, Any]] = []
+            for segment in segments:
+                if not segment.get("boxes"):
+                    continue
+                source_path = next(
+                    path
+                    for item_index, _, _, path in downloaded
+                    if item_index == segment["index"]
+                )
+                shots.extend(
+                    self._render_segment_shots(job_id, segment, source_path, segment["boxes"])
+                )
+            if shots:
+                self._update(job_id, shots=shots)
             self._write(job_id)
             if self._on_complete:
                 try:

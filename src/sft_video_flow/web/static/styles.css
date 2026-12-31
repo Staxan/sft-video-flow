@@ -365,6 +365,11 @@
   .form-error { min-height: 0; margin-top: 9px; color: var(--red); font-size: 11px; line-height: 1.4; }
   .download-error { color: var(--red); font-size: 11px; line-height: 1.4; margin: -10px 0 12px; overflow-wrap: anywhere; }
   .media-modal .modal-card { width: min(820px, calc(100vw - 30px)); }
+  .media-modal .modal-head > div { min-width: 0; flex: 1; }
+  .media-modal .modal-head h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .media-modal .modal-close { flex: none; cursor: pointer; }
+  .media-quality-control { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 10px; color: var(--muted); font-size: 11px; }
+  .media-quality-control select { height: 32px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink); padding: 0 8px; }
   .media-modal video { display: block; width: 100%; max-height: min(62vh, 560px); background: #070a0e; border-radius: 8px; }
 
   /* Toast */
@@ -476,6 +481,10 @@
   .review-player { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: #0b0f14; }
   .review-video-shell { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; background: #05070a; }
   .review-video-shell video { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; background: #05070a; }
+  .review-video-shell video.is-enhanced { filter: contrast(1.45) brightness(1.08) saturate(1.08) !important; }
+  .review-player:fullscreen { width: 100vw; height: 100vh; background: #05070a; }
+  .review-player:fullscreen .review-video-shell { flex: 1; min-height: 0; }
+  .review-player:fullscreen::backdrop { background: #05070a; }
   .review-video-shell canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
   .review-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; padding: 30px; color: #94a6ba; background: rgba(5,7,10,.82); }
   .review-empty b { color: #e7eef8; font-size: 15px; }

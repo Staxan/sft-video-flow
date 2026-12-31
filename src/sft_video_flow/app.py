@@ -230,6 +230,20 @@ def create_app(config: AppConfig | dict[str, Any] | None = None) -> FastAPI:
             raise HTTPException(500, str(error)) from error
         return FileResponse(selected, media_type="video/mp4", filename=selected.name, content_disposition_type="inline")
 
+    @app.get("/api/reviews/{job_id}/report")
+    async def get_review_report(job_id: str):
+        job = reviews.get(job_id)
+        if not job:
+            raise HTTPException(404, "Проверка не найдена.")
+        return reviews.report(job_id)
+
+    @app.get("/api/reviews/{job_id}/shots/{filename}")
+    async def get_review_shot(job_id: str, filename: str):
+        path = reviews.shot_path(job_id, filename)
+        if not path:
+            raise HTTPException(404, "Скриншот не найден.")
+        return FileResponse(path, media_type="image/png", filename=path.name, content_disposition_type="inline")
+
     @app.post("/api/candidates", status_code=201)
     async def create_candidate(payload: CandidateCreate):
         metadata = None

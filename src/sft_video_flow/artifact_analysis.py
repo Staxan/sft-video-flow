@@ -132,11 +132,21 @@ def temporal_ratio(events: Iterable[dict[str, Any]], video_duration: float) -> f
 
 def rule_summary(events: list[dict[str, Any]], video_duration: float) -> dict[str, Any]:
     ratio = temporal_ratio(events, video_duration)
+    area_ratios = [
+        float(event["area_ratio"])
+        for event in events
+        if event.get("area_ratio") is not None
+    ]
+    peak_area_percent = round(max(area_ratios) * 100, 3) if area_ratios else 0.0
+    covered_area_percent = round(sum(area_ratios) * 100, 3) if area_ratios else 0.0
     return {
         "candidate_events": len(events),
         "temporal_ratio": ratio,
         "temporal_percent": round(ratio * 100, 3),
+        "peak_area_percent": peak_area_percent,
+        "covered_area_percent": covered_area_percent,
         "exceeds_20_percent": ratio > 0.20,
+        "exceeds_5_percent_area": peak_area_percent > 5.0,
         "area_rule": "requires_localized_area",
         "verdict": "candidate_only",
     }
