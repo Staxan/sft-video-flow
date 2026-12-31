@@ -23,9 +23,10 @@ const state = {
   tasks: [],
   pendingTheme: null,
   loading: false,
-  version: "0.7.1",
+  version: "0.8.0",
   downloadTimer: null,
   downloadBusy: new Set(),
+  media: { id: null, quality: "original", items: [] },
   review: {
     open: false,
     job: null,
@@ -33,6 +34,7 @@ const state = {
     index: 0,
     segment: null,
     enhanced: false,
+    quality: "original",
   },
 };
 
@@ -748,17 +750,40 @@ function startDownloadPolling() {
   }, 1500);
 }
 
+function updateCandidateMediaSource(autoplay = false) {
+  const player = $("#candidatePlayer");
+  if (!state.media.id) return;
+  const url = `/api/candidates/${encodeURIComponent(state.media.id)}/media?quality=${encodeURIComponent(state.media.quality)}`;
+  const current = new URL(player.src || window.location.href, window.location.href);
+  if (current.pathname + current.search !== url) player.src = url;
+  $("#downloadMediaLink").href = url;
+  if (autoplay) player.play().catch(() => {});
+}
+
 async function openCandidateMedia(id) {
   const item = state.candidates.find((candidate) => candidate.id === id);
   if (!item) return;
-  const url = `/api/candidates/${encodeURIComponent(id)}/media`;
+  state.media.id = id;
+  state.media.quality = "original";
+  const player = $("#candidatePlayer");
+  player.pause();
   $("#mediaTitle").textContent = item.title || item.filename || "Видео";
-  $("#candidatePlayer").src = url;
   const original = item.original_url || item.canonical_url || "";
   $("#originalSourceLink").hidden = !original;
   $("#originalSourceLink").href = original || "#";
-  $("#downloadMediaLink").href = url;
-  $("#downloadMediaLink").download = item.filename || `${item.id}.mp4`;
+  const quality = $("#candidateQuality");
+  quality.innerHTML = '<option value="original">Максимум</option>';
+  try {
+    const payload = await api(`/api/candidates/${encodeURIComponent(id)}/media/qualities`);
+    state.media.items = payload.items || [];
+    quality.innerHTML = state.media.items.map((itemQuality) =>
+      `<option value="${esc(itemQuality.value)}">${esc(itemQuality.label)}</option>`).join("");
+  } catch (error) {
+    state.media.items = [{ value: "original", label: "Максимум" }];
+    toast(error.message, "error");
+  }
+  quality.value = "original";
+  updateCandidateMediaSource();
   openModal("mediaModal");
 }
 
@@ -878,6 +903,18 @@ function renderReview() {
   $("#reviewSubtitle").textContent = job.duration
     ? `${job.segments.length} фрагментов · ${reviewClock(job.duration)} · ${job.phase}`
     : job.phase;
+  const quality = $("#reviewQuality");
+  const currentQuality = quality.value || "original";
+  quality.innerHTML = '<option value="original">Максимум</option>';
+  for (const item of job.quality_options || []) {
+    if (item.value === "original") continue;
+    const option = document.createElement("option");
+    option.value = item.value;
+    option.textContent = item.label;
+    quality.append(option);
+  }
+  quality.value = [...quality.options].some((item) => item.value === currentQuality) ? currentQuality : "original";
+  state.review.quality = quality.value;
   $("#reviewStatus").textContent = failed ? "Ошибка" : ready ? "Готово" : job.phase;
   $("#reviewProgressBar").style.width = `${job.progress || 0}%`;
   $("#reviewSegmentCount").textContent = String(job.segments.length || 0);
@@ -943,6 +980,12 @@ async function openReview(candidateId) {
   $("#reviewVolume").value = "30";
   $("#reviewVolumeValue").textContent = "30%";
   video.playbackRate = 0.25;
+  state.review.quality = "original";
+  $("#reviewQuality").innerHTML = '<option value="original">Максимум</option>';
+  $("#reviewQuality").value = "original";
+  video.classList.remove("is-enhanced");
+  $("#reviewEnhance").classList.remove("active");
+  $("#reviewEnhance").setAttribute("aria-pressed", "false");
   video.removeAttribute("src");
   video.load();
   state.review.open = true;
@@ -999,7 +1042,9 @@ function selectReviewSegment(index, seek = 0) {
   state.review.segment = segment;
   const video = $("#reviewVideo");
   const wasPlaying = !video.paused;
-  video.src = segment.url;
+  const url = new URL(segment.url, window.location.origin);
+  url.searchParams.set("quality", state.review.quality || "original");
+  video.src = url.pathname + url.search;
   video.playbackRate = Number($("#reviewSpeed").value) || 0.25;
   video.volume = Number($("#reviewVolume").value || 30) / 100;
   video.load();
@@ -1180,6 +1225,18 @@ $("#themeToggle").addEventListener("click", async () => {
 $("#newTaskBtn").addEventListener("click", () => openModal("taskModal"));
 $("#taskForm").addEventListener("submit", createTask);
 $$("[data-close]").forEach((element) => element.addEventListener("click", () => closeModal(element.dataset.close)));
+$("#candidateQuality").addEventListener("change", (event) => {
+  state.media.quality = event.target.value || "original";
+  updateCandidateMediaSource(true);
+});
+$("#mediaModal").addEventListener("click", (event) => {
+  if (event.target.closest("[data-close='mediaModal']")) {
+    const player = $("#candidatePlayer");
+    player.pause();
+    player.removeAttribute("src");
+    player.load();
+  }
+});
 $("#candidatePlayer").addEventListener("error", () => toast("Не удалось воспроизвести локальный файл", "error"));
 
 $("#reviewClose").addEventListener("click", closeReview);
@@ -1217,6 +1274,19 @@ $("#reviewPlay").addEventListener("click", async () => {
 $("#reviewSpeed").addEventListener("change", (event) => {
   $("#reviewVideo").playbackRate = Number(event.target.value) || 0.25;
 });
+$("#reviewQuality").addEventListener("change", (event) => {
+  state.review.quality = event.target.value || "original";
+  if (state.review.segment) selectReviewSegment(state.review.index, $("#reviewVideo").currentTime);
+});
+$("#reviewFullscreen").addEventListener("click", async () => {
+  const player = $("#reviewPlayer");
+  try {
+    if (document.fullscreenElement === player) await document.exitFullscreen();
+    else await player.requestFullscreen();
+  } catch (error) {
+    toast(`Полный экран недоступен: ${error.message}`, "error");
+  }
+});
 $("#reviewSeek").addEventListener("input", (event) => {
   const video = $("#reviewVideo");
   if (!video.duration) return;
@@ -1234,10 +1304,9 @@ $("#reviewStepForward").addEventListener("click", () => stepReviewFrame(1));
 $("#reviewEnhance").addEventListener("click", () => {
   state.review.enhanced = !state.review.enhanced;
   const video = $("#reviewVideo");
-  video.style.filter = state.review.enhanced
-    ? "contrast(1.45) brightness(1.08) saturate(1.08)"
-    : "none";
+  video.classList.toggle("is-enhanced", state.review.enhanced);
   $("#reviewEnhance").classList.toggle("active", state.review.enhanced);
+  $("#reviewEnhance").setAttribute("aria-pressed", String(state.review.enhanced));
 });
 $("#reviewVideo").addEventListener("timeupdate", () => { updateReviewTime(); renderBoxes(); });
 $("#reviewVideo").addEventListener("loadedmetadata", renderBoxes);

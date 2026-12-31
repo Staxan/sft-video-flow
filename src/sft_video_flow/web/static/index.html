@@ -15,7 +15,7 @@
   document.documentElement.dataset.themePreference = stored;
 })();
 </script>
-<link rel="stylesheet" href="/assets/styles.css?v=0.7.1">
+<link rel="stylesheet" href="/assets/styles.css?v=0.8.0">
 <link rel="stylesheet" href="/assets/theme.css">
 </head>
 <body>
@@ -23,7 +23,7 @@
   <aside class="rail" aria-label="Основная навигация">
     <div class="brand-wrap">
       <div class="brand" title="КАДР">К</div>
-      <span class="version" id="version">v0.7.1</span>
+      <span class="version" id="version">v0.8.0</span>
     </div>
     <button class="rail-btn active" data-view="pipeline" aria-label="Пайплайн">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h10M4 18h7"/><circle cx="19" cy="12" r="2" fill="currentColor" stroke="none"/><circle cx="15" cy="18" r="2" fill="currentColor" stroke="none"/></svg>
@@ -123,7 +123,7 @@
   <header class="review-top">
     <button class="btn icon" id="reviewClose" title="Закрыть проверку">←</button>
     <div class="review-heading">
-      <div class="review-eyebrow">ПРОВЕРКА БЛОКОВ / <span id="reviewVersion">v0.7.1</span></div>
+      <div class="review-eyebrow">ПРОВЕРКА БЛОКОВ / <span id="reviewVersion">v0.8.0</span></div>
       <h2 id="reviewTitle">Видео</h2>
       <p id="reviewSubtitle">Подготовка фрагментов</p>
     </div>
@@ -140,7 +140,7 @@
       <div class="review-legend"><span class="legend-clean">Нет сигнала</span><span class="legend-warning">Проверить</span><span class="legend-critical">Сильный сигнал</span></div>
       <div class="review-segments" id="reviewSegments"></div>
     </aside>
-    <main class="review-player">
+    <main class="review-player" id="reviewPlayer">
       <div class="review-video-shell" id="reviewVideoShell">
         <video id="reviewVideo" playsinline preload="metadata"></video>
         <canvas id="reviewOverlay"></canvas>
@@ -158,6 +158,8 @@
           <option value="0.5">0,5x</option>
           <option value="1">1x</option>
         </select>
+        <label class="review-range-label" for="reviewQuality">Качество</label>
+        <select id="reviewQuality" aria-label="Качество видео"><option value="original">Максимум</option></select>
         <label class="review-range-label" for="reviewSeek">Позиция</label>
         <input id="reviewSeek" class="review-range" type="range" min="0" max="1000" value="0" step="1" aria-label="Позиция в видео">
         <label class="review-range-label" for="reviewVolume">Звук</label>
@@ -165,7 +167,8 @@
         <span class="review-volume-value" id="reviewVolumeValue">30%</span>
         <button class="btn" id="reviewStepBack" title="Кадр назад">−1 кадр</button>
         <button class="btn" id="reviewStepForward" title="Кадр вперёд">+1 кадр</button>
-        <button class="btn" id="reviewEnhance" title="Усилить контраст и тени">Усилить</button>
+        <button class="btn" id="reviewEnhance" title="Усилить контраст и тени" aria-pressed="false">Усилить</button>
+        <button class="btn icon" id="reviewFullscreen" type="button" title="На весь экран" aria-label="На весь экран">⛶</button>
       </div>
       <div class="review-timeline" id="reviewTimeline"></div>
       <div class="review-time-row"><span id="reviewTime">00:00 / 00:08</span><span id="reviewSourceTime">источник: 00:00</span></div>
@@ -268,8 +271,14 @@
 </div>
 <input id="videoFileInput" type="file" accept="video/*" hidden>
 <div class="modal media-modal" id="mediaModal" role="dialog" aria-modal="true" aria-labelledby="mediaTitle">
-  <div class="modal-backdrop" data-close="mediaModal"></div><div class="modal-card"><div class="modal-head"><div><h3 id="mediaTitle">Видео</h3><p>Локальная копия</p></div><button class="modal-close" data-close="mediaModal" aria-label="Закрыть">×</button></div><video id="candidatePlayer" controls playsinline preload="metadata"></video><div class="modal-actions"><a class="btn" id="originalSourceLink" target="_blank" rel="noopener">Исходная ссылка</a><a class="btn primary" id="downloadMediaLink" download>Скачать файл</a></div></div>
+  <div class="modal-backdrop" data-close="mediaModal"></div>
+  <div class="modal-card">
+    <div class="modal-head"><div><h3 id="mediaTitle">Видео</h3><p>Локальная копия</p></div><button class="modal-close" type="button" data-close="mediaModal" aria-label="Закрыть плеер">×</button></div>
+    <label class="media-quality-control" for="candidateQuality">Качество <select id="candidateQuality" aria-label="Качество видео"><option value="original">Максимум</option></select></label>
+    <video id="candidatePlayer" controls playsinline preload="metadata"></video>
+    <div class="modal-actions"><a class="btn" id="originalSourceLink" target="_blank" rel="noopener">Исходная ссылка</a><a class="btn primary" id="downloadMediaLink" download>Скачать файл</a></div>
+  </div>
 </div>
-<script type="module" src="/assets/app.js?v=0.7.1"></script>
+<script type="module" src="/assets/app.js?v=0.8.0"></script>
 </body>
 </html>

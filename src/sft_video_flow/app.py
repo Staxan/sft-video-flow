@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta, timezone
@@ -17,6 +18,7 @@ from . import __version__
 from .config import AppConfig
 from .db import Database, seed_demo
 from .downloads import DownloadManager
+from .media import MediaQualityManager
 from .metadata import fetch_youtube_metadata, split_urls
 from .repository import (
     CandidateConflict,
@@ -101,6 +103,7 @@ def create_app(config: AppConfig | dict[str, Any] | None = None) -> FastAPI:
     )
     reviews.max_duration_seconds = max_review_minutes * 60
     downloads = DownloadManager(repo, cfg.media_dir)
+    media_quality = MediaQualityManager(cfg.media_dir)
 
     static_dir = Path(__file__).parent / "web" / "static"
     app = FastAPI(title="КАДР (KADR)", version=__version__)
@@ -109,6 +112,7 @@ def create_app(config: AppConfig | dict[str, Any] | None = None) -> FastAPI:
     app.state.repo = repo
     app.state.reviews = reviews
     app.state.downloads = downloads
+    app.state.media_quality = media_quality
     app.router.on_shutdown.append(downloads.close)
     app.mount("/assets", StaticFiles(directory=static_dir), name="assets")
 
@@ -200,12 +204,31 @@ def create_app(config: AppConfig | dict[str, Any] | None = None) -> FastAPI:
             return JSONResponse(status_code=404, content={"detail": "Проверка не найдена."})
         return job
 
+    @app.get("/api/reviews/{job_id}/qualities")
+    async def review_qualities(job_id: str):
+        job = reviews.get(job_id)
+        if not job:
+            raise HTTPException(404, "Проверка не найдена.")
+        segments = job.get("segments") or []
+        if not segments:
+            raise HTTPException(409, "Сегменты ещё не готовы.")
+        path = reviews.segment_path(job_id, segments[0].get("file", ""))
+        if not path:
+            raise HTTPException(404, "Фрагмент не найден.")
+        return {"items": media_quality.options(path)}
+
     @app.get("/api/reviews/{job_id}/segments/{filename}")
-    async def get_review_segment(job_id: str, filename: str):
+    async def get_review_segment(job_id: str, filename: str, quality: str = "original"):
         path = reviews.segment_path(job_id, filename)
         if not path:
-            return JSONResponse(status_code=404, content={"detail": "Фрагмент не найден."})
-        return FileResponse(path, media_type="video/mp4")
+            raise HTTPException(404, "Фрагмент не найден.")
+        try:
+            selected = media_quality.resolve(path, quality)
+        except (ValueError, FileNotFoundError) as error:
+            raise HTTPException(422, str(error)) from error
+        except RuntimeError as error:
+            raise HTTPException(500, str(error)) from error
+        return FileResponse(selected, media_type="video/mp4", filename=selected.name, content_disposition_type="inline")
 
     @app.post("/api/candidates", status_code=201)
     async def create_candidate(payload: CandidateCreate):
@@ -264,13 +287,35 @@ def create_app(config: AppConfig | dict[str, Any] | None = None) -> FastAPI:
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
 
-    @app.get("/api/candidates/{candidate_id}/media")
-    async def candidate_media(candidate_id: str):
+    @app.get("/api/candidates/{candidate_id}/media/qualities")
+    async def candidate_media_qualities(candidate_id: str):
         item = repo.get_candidate(candidate_id)
         path = item.get("file_path")
         if not path or not Path(path).is_file():
+            raise HTTPException(404, "Локальный видеофайл не найден.")
+        try:
+            return {"items": media_quality.options(Path(path))}
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            raise HTTPException(422, f"Не удалось прочитать параметры видео: {error}") from error
+
+    @app.get("/api/candidates/{candidate_id}/media")
+    async def candidate_media(candidate_id: str, quality: str = "original"):
+        item = repo.get_candidate(candidate_id)
+        raw_path = item.get("file_path")
+        if not raw_path or not Path(raw_path).is_file():
             raise HTTPException(404, "Локальный файл не найден.")
-        return FileResponse(path, filename=item.get("filename") or Path(path).name)
+        try:
+            path = media_quality.resolve(Path(raw_path), quality)
+        except (ValueError, FileNotFoundError) as error:
+            raise HTTPException(422, str(error)) from error
+        except RuntimeError as error:
+            raise HTTPException(500, str(error)) from error
+        filename = path.name if quality != "original" else item.get("filename") or path.name
+        return FileResponse(
+            path,
+            filename=filename,
+            content_disposition_type="inline",
+        )
 
     @app.post("/api/candidates/bulk", status_code=201)
     async def create_candidates_bulk(payload: CandidateBulkCreate):

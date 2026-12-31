@@ -16,8 +16,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from .artifact_analysis import group_block_events, rule_summary, sensitivity_config
+from .media import quality_options
+from .urls import classify_url
 
 MAX_REVIEW_SECONDS = 300
 SEGMENT_SECONDS = 8.0
@@ -47,6 +50,15 @@ def _run(command: list[str], cwd: Path, timeout: int) -> subprocess.CompletedPro
         timeout=timeout,
         check=False,
     )
+
+
+def _yt_dlp_auth_args(url: str) -> list[str]:
+    """Use the signed-in WSL Chrome profile only for YouTube requests."""
+    try:
+        provider = classify_url(url)["provider"]
+    except ValueError:
+        return []
+    return ["--cookies-from-browser", "chrome"] if provider == "youtube" else []
 
 
 class ReviewManager:
@@ -146,12 +158,14 @@ class ReviewManager:
             "node",
             "--remote-components",
             "ejs:github",
+            *_yt_dlp_auth_args(url),
             "--socket-timeout",
             "20",
             "--print",
             "%(duration)s",
             url,
         ]
+        diagnostic = "yt-dlp не вернул длительность"
         try:
             result = _run(command, self.root, 60)
             for line in reversed(result.stdout.splitlines()):
@@ -161,9 +175,99 @@ class ReviewManager:
                         return value
                 except ValueError:
                     continue
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-        return fallback
+            detail = (result.stderr or result.stdout or "").strip().splitlines()
+            if detail:
+                diagnostic = detail[-1][:400]
+        except subprocess.TimeoutExpired:
+            diagnostic = "yt-dlp не ответил за 60 секунд"
+        except OSError as error:
+            diagnostic = f"yt-dlp не запустился: {error}"
+
+        if fallback > 0 and math.isfinite(fallback):
+            return fallback
+
+        try:
+            if classify_url(url)["kind"] == "direct_url":
+                probe = _run(
+                    [
+                        self.ffprobe,
+                        "-v", "error",
+                        "-show_entries", "format=duration",
+                        "-of", "default=noprint_wrappers=1:nokey=1",
+                        url,
+                    ],
+                    self.root,
+                    30,
+                )
+                value = float(probe.stdout.strip()) if probe.returncode == 0 else 0
+                if math.isfinite(value) and value > 0:
+                    return value
+                probe_detail = (probe.stderr or "").strip().splitlines()
+                if probe_detail:
+                    diagnostic = probe_detail[-1][:400]
+        except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+            diagnostic = str(error)[:400] or diagnostic
+
+        host = urlparse(url).hostname or "ссылки"
+        raise RuntimeError(f"Не удалось получить длительность с {host}: {diagnostic}")
+
+    def _local_duration(self, path: Path) -> float:
+        command = [
+            self.ffprobe,
+            "-v", "error",
+            "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1",
+            str(path),
+        ]
+        result = _run(command, path.parent, 30)
+        if result.returncode != 0:
+            detail = (result.stderr or "").strip().splitlines()
+            raise RuntimeError(detail[-1] if detail else "не удалось прочитать длительность локального видео")
+        try:
+            duration = float(result.stdout.strip())
+        except ValueError as error:
+            raise RuntimeError("не удалось прочитать длительность локального видео") from error
+        if not math.isfinite(duration) or duration <= 0:
+            raise RuntimeError("у локального видео некорректная длительность")
+        return duration
+
+    def _download_local_segment(
+        self,
+        job_dir: Path,
+        source: Path,
+        index: int,
+        start: float,
+        end: float,
+        timeout: int = 180,
+    ) -> Path:
+        source = source.resolve()
+        stat = source.stat()
+        source_key = f"local:{source}:{stat.st_size}:{stat.st_mtime_ns}"
+        cached = self._cache_segment(source_key, index, start, end)
+        if self._valid_video_file(cached):
+            return self._link_cached_segment(cached, job_dir, index)
+        cached.unlink(missing_ok=True)
+        temp_target = cached.with_suffix(".part.mp4")
+        temp_target.unlink(missing_ok=True)
+        command = [
+            self.ffmpeg,
+            "-hide_banner", "-loglevel", "error", "-y",
+            "-i", str(source),
+            "-ss", f"{start:.3f}",
+            "-t", f"{end - start:.3f}",
+            "-map", "0:v:0", "-map", "0:a?",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+            "-c:a", "aac", "-b:a", "192k",
+            "-movflags", "+faststart",
+            str(temp_target),
+        ]
+        result = _run(command, job_dir, timeout)
+        if result.returncode != 0 or not self._valid_video_file(temp_target):
+            temp_target.unlink(missing_ok=True)
+            detail = (result.stderr or result.stdout or "").strip().splitlines()
+            raise RuntimeError(detail[-1] if detail else "FFmpeg не создал сегмент из локального файла")
+        temp_target.replace(cached)
+        return self._link_cached_segment(cached, job_dir, index)
 
     @staticmethod
     def _plan(duration: float) -> list[tuple[float, float]]:
@@ -255,6 +359,7 @@ class ReviewManager:
             "node",
             "--remote-components",
             "ejs:github",
+            *_yt_dlp_auth_args(url),
             "--socket-timeout",
             "20",
             "--retries",
@@ -482,9 +587,16 @@ class ReviewManager:
         try:
             self._update(job_id, status="downloading", phase="Получаю длительность", progress=2)
             note("duration")
+            local_source = None
+            local_candidate = candidate.get("source_type") in {"download", "local_upload"} or candidate.get("download_status") == "downloaded"
+            if local_candidate:
+                file_path = candidate.get("file_path")
+                if not file_path or not Path(file_path).is_file():
+                    raise RuntimeError("Скачанный локальный видеофайл не найден. Проверь скачивание и повтори запуск.")
+                local_source = Path(file_path)
             fallback = float(candidate.get("duration_ms") or 0) / 1000
-            duration = self._duration(candidate["canonical_url"], fallback)
-            note(f"duration={duration}")
+            duration = self._local_duration(local_source) if local_source else self._duration(candidate["canonical_url"], fallback)
+            note(f"duration={duration}; source={'local' if local_source else 'remote'}")
             if duration <= 0:
                 raise RuntimeError("не удалось определить длительность видео")
             if duration > self.max_duration_seconds:
@@ -495,22 +607,28 @@ class ReviewManager:
             if duration < 5:
                 raise RuntimeError("Видео короче 5 секунд")
             ranges = self._plan(duration)
-            self._update(job_id, duration=round(duration, 3), progress=4, phase="Скачиваю фрагменты")
+            self._update(
+                job_id,
+                duration=round(duration, 3),
+                progress=4,
+                phase="Нарезаю локальный файл" if local_source else "Скачиваю фрагменты",
+            )
             note(f"ranges={len(ranges)}")
 
             downloaded: list[tuple[int, float, float, Path]] = []
             with ThreadPoolExecutor(max_workers=min(4, len(ranges))) as pool:
-                futures = {
-                    pool.submit(
-                        self._download_segment,
-                        job_dir,
-                        candidate["canonical_url"],
-                        index,
-                        start,
-                        end,
-                    ): (index, start, end)
-                    for index, (start, end) in enumerate(ranges, start=1)
-                }
+                if local_source:
+                    futures = {
+                        pool.submit(self._download_local_segment, job_dir, local_source, index, start, end):
+                        (index, start, end)
+                        for index, (start, end) in enumerate(ranges, start=1)
+                    }
+                else:
+                    futures = {
+                        pool.submit(self._download_segment, job_dir, candidate["canonical_url"], index, start, end):
+                        (index, start, end)
+                        for index, (start, end) in enumerate(ranges, start=1)
+                    }
                 for future in as_completed(futures):
                     index, start, end = futures[future]
                     path = future.result()
@@ -631,6 +749,7 @@ class ReviewManager:
                 findings=findings,
                 artifact_summary=artifact_summary,
                 timeline=timeline,
+                quality_options=quality_options(downloaded[0][3], self.ffprobe) if downloaded else [],
             )
             self._write(job_id)
             if self._on_complete:
