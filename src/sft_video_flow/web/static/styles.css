@@ -525,3 +525,25 @@
     .review-top { padding: 9px 10px; }
     .review-top-actions .btn { display: none; }
   }
+
+/* Отчёт по блочности */
+.report-modal .report-card { width: min(1080px, calc(100vw - 30px)); max-height: 92vh; overflow: auto; }
+.report-body { display: grid; gap: 16px; }
+.report-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+.report-head h3 { margin: 0 0 4px; font-size: 16px; }
+.report-head small { color: var(--muted); font-size: 12px; }
+.badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+.badge.ok { background: rgba(34, 160, 90, .14); color: #1f7a4a; }
+.badge.danger { background: rgba(210, 56, 56, .14); color: #b22d2d; }
+.report-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.report-metrics > div { background: #f5f7fa; border-radius: 10px; padding: 10px 12px; display: grid; gap: 2px; }
+.report-metrics b { font-size: 18px; letter-spacing: -.02em; }
+.report-metrics span { color: var(--muted); font-size: 11px; }
+.report-block h4 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.report-finding { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid #e6eaf0; border-radius: 9px; margin-bottom: 6px; }
+.report-finding small { color: var(--muted); font-size: 11px; }
+.report-shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.report-shot { margin: 0; border: 1px solid #e6eaf0; border-radius: 10px; overflow: hidden; background: #0b0e13; }
+.report-shot img { display: block; width: 100%; height: auto; }
+.report-shot figcaption { padding: 6px 8px; font-size: 11px; color: #c9d2dd; background: #0b0e13; }
+@media (max-width: 720px) { .report-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

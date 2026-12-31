@@ -1132,6 +1132,56 @@ function stepReviewFrame(direction) {
   updateReviewTime();
 }
 
+async function openReport() {
+  const job = state.review.job;
+  if (!job?.id) return;
+  openModal("reportModal");
+  const $body = $("#reportBody");
+  $body.innerHTML = '<div class="review-clean">Загружаю отчёт…</div>';
+  try {
+    const report = await api(`/api/reviews/${job.id}/report`);
+    const summary = report.summary || {};
+    const shots = report.shots || [];
+    const findings = report.findings || [];
+    const totalAreaPct = Number(summary.covered_area_percent || 0).toFixed(2);
+    const pct = Number(summary.temporal_percent || 0).toFixed(2);
+    const status = summary.exceeds_20_percent
+      ? '<span class="badge danger">НЕ ПРОХОДИТ: > 20% блоков</span>'
+      : '<span class="badge ok">Проходит (≤ 20%)</span>';
+    const shotCards = shots.map((shot) => `
+      <figure class="report-shot">
+        <img src="${shot.url}" alt="Сегмент ${shot.file} ${shot.kind}" loading="lazy" />
+        <figcaption>${esc(shot.file)} · ${shot.kind}${shot.zoomed ? " · zoom 2×" : ""}</figcaption>
+      </figure>`).join("");
+    const findingList = findings.length
+      ? findings.map((f) => `
+        <div class="report-finding">
+          <b>${esc(f.type)} ${reviewTimeWithMs(f.start)}–${reviewTimeWithMs(f.end)}</b>
+          <small>z=${Number(f.z_score || 0).toFixed(1)} · score=${Number(f.score || 0).toFixed(4)} · ${f.points} точек</small>
+        </div>`).join("")
+      : '<div class="review-clean">Сигналов нет (это не подтверждает отсутствие артефактов).</div>';
+    $body.innerHTML = `
+      <div class="report-head">
+        <div>
+          <h3>${esc(report.title || "Видео")}</h3>
+          <small>${reviewClock(report.duration || 0)} · чувствительность ${esc(report.sensitivity || "стандартная")}</small>
+        </div>
+        <div class="report-status">${status}</div>
+      </div>
+      <div class="report-metrics">
+        <div><b>${totalAreaPct}%</b><span>площадь артефактов</span></div>
+        <div><b>${pct}%</b><span>длительность с сигналом</span></div>
+        <div><b>${findings.length}</b><span>сигналов</span></div>
+        <div><b>${shots.length}</b><span>скриншотов</span></div>
+      </div>
+      <div class="report-block"><h4>Подозрительные места</h4>${findingList}</div>
+      ${shotCards ? `<div class="report-block"><h4>Скриншоты (оригинал / рамка / zoom)</h4><div class="report-shots">${shotCards}</div></div>` : ""}
+    `;
+  } catch (error) {
+    $body.innerHTML = `<div class="review-clean">${esc(error.message || "Не удалось загрузить отчёт.")}</div>`;
+  }
+}
+
 // Events
 $("#list").addEventListener("click", async (event) => {
   const action = event.target.closest("[data-action]");
@@ -1260,6 +1310,7 @@ $("#reviewFindings").addEventListener("click", (event) => {
   const boxButton = event.target.closest(".localized-box[data-review-seg]");
   if (boxButton) selectReviewSegment(boxButton.dataset.reviewSeg);
 });
+$("#reviewReport").addEventListener("click", openReport);
 $("#reviewPrev").addEventListener("click", () => selectReviewSegment(Math.max(1, state.review.index - 1)));
 $("#reviewNext").addEventListener("click", () => {
   const total = state.review.job?.segments?.length || 1;

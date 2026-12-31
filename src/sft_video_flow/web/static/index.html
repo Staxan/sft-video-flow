@@ -271,6 +271,13 @@
   </div>
 </div>
 <input id="videoFileInput" type="file" accept="video/*" hidden>
+<div class="modal report-modal" id="reportModal" role="dialog" aria-modal="true" aria-labelledby="reportTitle">
+  <div class="modal-backdrop" data-close="reportModal"></div>
+  <div class="modal-card report-card">
+    <div class="modal-head"><div><h3 id="reportTitle">Отчёт по блочности</h3><p id="reportSubtitle">Скриншоты и таймлайны артефактов</p></div><button class="modal-close" data-close="reportModal" aria-label="Закрыть">×</button></div>
+    <div class="report-body" id="reportBody"></div>
+  </div>
+</div>
 <div class="modal media-modal" id="mediaModal" role="dialog" aria-modal="true" aria-labelledby="mediaTitle">
   <div class="modal-backdrop" data-close="mediaModal"></div>
   <div class="modal-card">
