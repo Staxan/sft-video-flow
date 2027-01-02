@@ -328,7 +328,7 @@
   .task-foot button { border: 0; background: none; color: var(--accent); font-weight: 650; padding: 0; }
 
   /* Modal */
-  .modal { position: fixed; inset: 0; display: none; place-items: center; z-index: 40; }
+  .modal { position: fixed; inset: 0; display: none; place-items: center; z-index: 95; }
   .modal.open { display: grid; }
   .modal-backdrop { position: absolute; inset: 0; background: rgba(10,15,22,.43); backdrop-filter: blur(2px); }
   .modal-card {
@@ -536,14 +536,22 @@
 .badge.ok { background: rgba(34, 160, 90, .14); color: #1f7a4a; }
 .badge.danger { background: rgba(210, 56, 56, .14); color: #b22d2d; }
 .report-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-.report-metrics > div { background: #f5f7fa; border-radius: 10px; padding: 10px 12px; display: grid; gap: 2px; }
-.report-metrics b { font-size: 18px; letter-spacing: -.02em; }
+.report-metrics > div { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; gap: 2px; }
+.report-metrics b { font-size: 18px; letter-spacing: -.02em; color: var(--ink); }
 .report-metrics span { color: var(--muted); font-size: 11px; }
 .report-block h4 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
-.report-finding { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid #e6eaf0; border-radius: 9px; margin-bottom: 6px; }
+.report-finding { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; margin-bottom: 6px; background: var(--surface); }
+.report-finding b { color: var(--ink); font-size: 12px; }
 .report-finding small { color: var(--muted); font-size: 11px; }
 .report-shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
-.report-shot { margin: 0; border: 1px solid #e6eaf0; border-radius: 10px; overflow: hidden; background: #0b0e13; }
-.report-shot img { display: block; width: 100%; height: auto; }
+.report-shot { margin: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #0b0e13; cursor: zoom-in; }
+.report-shot img { display: block; width: 100%; height: auto; cursor: zoom-in; }
 .report-shot figcaption { padding: 6px 8px; font-size: 11px; color: #c9d2dd; background: #0b0e13; }
+/* Lightbox для скриншотов */
+.report-lightbox { position: fixed; inset: 0; z-index: 120; display: none; align-items: center; justify-content: center; background: rgba(5, 8, 12, .92); padding: 24px; }
+.report-lightbox.open { display: flex; }
+.report-lightbox img { max-width: 96vw; max-height: 92vh; object-fit: contain; border-radius: 8px; box-shadow: 0 20px 70px rgba(0,0,0,.6); }
+.report-lightbox .lb-close { position: absolute; top: 14px; right: 18px; background: rgba(255,255,255,.14); color: #fff; border: 0; font-size: 26px; width: 42px; height: 42px; border-radius: 50%; cursor: pointer; }
+.report-lightbox .lb-close:hover { background: rgba(255,255,255,.28); }
+.report-lightbox .lb-open-new { position: absolute; bottom: 18px; right: 18px; background: var(--accent); color: #fff; border: 0; padding: 9px 16px; border-radius: 8px; cursor: pointer; font-size: 13px; text-decoration: none; }
 @media (max-width: 720px) { .report-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

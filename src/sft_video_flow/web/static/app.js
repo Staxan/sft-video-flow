@@ -23,7 +23,7 @@ const state = {
   tasks: [],
   pendingTheme: null,
   loading: false,
-  version: "0.9.1",
+  version: "1.0.0",
   downloadTimer: null,
   downloadBusy: new Set(),
   media: { id: null, quality: "original", items: [] },
@@ -1149,7 +1149,7 @@ async function openReport() {
       ? '<span class="badge danger">НЕ ПРОХОДИТ: > 20% блоков</span>'
       : '<span class="badge ok">Проходит (≤ 20%)</span>';
     const shotCards = shots.map((shot) => `
-      <figure class="report-shot">
+      <figure class="report-shot" data-shot="${esc(shot.url)}">
         <img src="${shot.url}" alt="Сегмент ${shot.file} ${shot.kind}" loading="lazy" />
         <figcaption>${esc(shot.file)} · ${shot.kind}${shot.zoomed ? " · zoom 2×" : ""}</figcaption>
       </figure>`).join("");
@@ -1180,6 +1180,18 @@ async function openReport() {
   } catch (error) {
     $body.innerHTML = `<div class="review-clean">${esc(error.message || "Не удалось загрузить отчёт.")}</div>`;
   }
+}
+
+function openShotLightbox(url, caption) {
+  $("#reportLightboxImg").src = url;
+  $("#reportLightboxImg").alt = caption || "Скриншот";
+  $("#reportLightboxOpen").href = url;
+  $("#reportLightbox").classList.add("open");
+}
+
+function closeShotLightbox() {
+  $("#reportLightbox").classList.remove("open");
+  $("#reportLightboxImg").src = "";
 }
 
 // Events
@@ -1311,6 +1323,17 @@ $("#reviewFindings").addEventListener("click", (event) => {
   if (boxButton) selectReviewSegment(boxButton.dataset.reviewSeg);
 });
 $("#reviewReport").addEventListener("click", openReport);
+$("#reportBody").addEventListener("click", (event) => {
+  const shot = event.target.closest("[data-shot]");
+  if (shot) openShotLightbox(shot.dataset.shot, shot.querySelector("figcaption")?.textContent || "");
+});
+$("#reportLightboxClose").addEventListener("click", closeShotLightbox);
+$("#reportLightbox").addEventListener("click", (event) => {
+  if (event.target.id === "reportLightbox" || event.target.tagName === "IMG") closeShotLightbox();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && $("#reportLightbox").classList.contains("open")) closeShotLightbox();
+});
 $("#reviewPrev").addEventListener("click", () => selectReviewSegment(Math.max(1, state.review.index - 1)));
 $("#reviewNext").addEventListener("click", () => {
   const total = state.review.job?.segments?.length || 1;

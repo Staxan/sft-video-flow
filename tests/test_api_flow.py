@@ -17,7 +17,7 @@ def test_health(client):
     response = client.get("/api/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
-    assert response.json()["version"] == "0.9.1"
+    assert response.json()["version"] == "1.0.0"
 
 
 def test_classify_youtube_import(client):
