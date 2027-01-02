@@ -559,6 +559,7 @@ class ReviewManager:
                     continue
                 row_scores = [score for r, c, score, _ in hot if r == row and start <= c <= previous]
                 active_periods = sorted({period for r, c, _, periods_used in hot if r == row and start <= c <= previous for period in periods_used})
+                row_scores = [s for s in row_scores if math.isfinite(s)] or [0.0]
                 boxes.append(
                     {
                         "x": round(start / GRID_COLS, 4),
@@ -791,7 +792,9 @@ class ReviewManager:
                         for item in segments
                     ]
                     baseline = statistics.median(segment_scores) if segment_scores else 1.0
-                    texture_contrast = float(box["score"]) / max(baseline, 0.001)
+                    box_score = float(box["score"]) if math.isfinite(float(box["score"])) else 0.0
+                    texture_contrast = box_score / max(baseline, 0.001)
+                    texture_contrast = texture_contrast if math.isfinite(texture_contrast) else 0.0
                     if persistence < 0.20:
                         continue
                     box.update(

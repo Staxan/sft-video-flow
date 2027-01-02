@@ -23,7 +23,7 @@ const state = {
   tasks: [],
   pendingTheme: null,
   loading: false,
-  version: "0.9.0",
+  version: "0.9.1",
   downloadTimer: null,
   downloadBusy: new Set(),
   media: { id: null, quality: "original", items: [] },

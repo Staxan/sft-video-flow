@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 import uuid
 from datetime import datetime
@@ -8,6 +9,19 @@ from typing import Any
 
 from .db import Database, audit, utc_now
 from .urls import normalize_video_url
+
+
+def _finite_value(value: Any, fallback: float = 0.0) -> Any:
+    """Replace non-finite floats (inf, NaN) with a JSON-safe fallback."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return fallback
+    if isinstance(value, int):
+        return value
+    if isinstance(value, list):
+        return [_finite_value(item, fallback) for item in value]
+    if isinstance(value, dict):
+        return {key: _finite_value(item, fallback) for key, item in value.items()}
+    return value
 
 
 class CandidateConflict(ValueError):
@@ -235,6 +249,8 @@ class Repository:
             "duration": job.get("duration"),
             "reviewed_at": utc_now(),
         }
+        # Сериализация JSON не принимает inf/NaN - страхуем рекурсивно.
+        report = _finite_value(report)
         with self.db.connect() as conn:
             conn.execute(
                 "UPDATE candidates SET analysis_status = 'done', report_json = ?, updated_at = ? WHERE id = ?",
