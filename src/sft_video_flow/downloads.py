@@ -57,8 +57,14 @@ class DownloadManager:
                 progress = min(99, max(1, round(downloaded * 100 / total))) if total else None
                 self.repo.update_download(candidate_id, status="downloading", progress=progress, error=None)
 
-            options = {
-                "format": "best[ext=mp4]/best",
+            is_youtube = False
+            try:
+                is_youtube = classify_url(url)["provider"] == "youtube"
+            except ValueError:
+                pass
+
+            options: dict[str, Any] = {
+                "format": "bv*+ba/b/bv+wa/best",
                 "outtmpl": str(output),
                 "noplaylist": True,
                 "max_filesize": 4 * 1024 * 1024 * 1024,
@@ -67,7 +73,19 @@ class DownloadManager:
                 "no_warnings": True,
                 "overwrites": False,
                 "progress_hooks": [report_progress],
+                "socket_timeout": 20,
+                "retries": 3,
+                "fragment_retries": 10,
             }
+            if is_youtube:
+                # Решение n-challenge YouTube: cookies из Chrome + JS-runtime (EJS).
+                options.update(
+                    {
+                        "cookiesfrombrowser": ("chrome",),
+                        "js_runtimes": {"node": {"cmd": "node"}},
+                        "remote_components": ["ejs:github"],
+                    }
+                )
             with YoutubeDL(options) as downloader:
                 info = downloader.extract_info(url, download=True)
                 filename = Path(downloader.prepare_filename(info))
